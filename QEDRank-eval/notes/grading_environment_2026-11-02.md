@@ -39,7 +39,7 @@ directory, which the build leaves unchanged).
 * `lakecache/lakecache-matroid-v1.tar.zst`, 14.9 MB, 504 files, 64 MB unpacked,
   sha256 `ad7f6bdef1450dae56dd295f7882ce98b9f6d80d8a40687dbe9812dcf3260f9e`
   (rebuilding from all 63 modules gives the identical cache: 2,125 jobs, 63 output entries).
-* TUBAF: `APPTAINER_BIND=$HOME/proofbench/QED_Rank/QEDRank-eval/lakecache/lake:/home/<user>/.cache/lake:ro`
+* TUBAF: `APPTAINER_BIND=$HOME/LPBench/QED_Rank/QEDRank-eval/lakecache/lake:/home/<user>/.cache/lake:ro`
   exported in the job environment (Apptainer applies it to `instance start`); verified on
   the login node: the Comparator rejects P015 without the mount (16 cache errors) and
   accepts it with the mount.
