@@ -12,8 +12,9 @@ command would be refused.  Each ``exec`` writes ``export`` lines and the
 quoted command to a file in a per-sample control directory (bound read-only
 at ``/.inspect-apptainer``) and deletes it afterwards.
 Commands run as the invoking user: Apptainer has no user switching, so
-``exec(user=...)`` is refused for any other user and Inspect installs its
-sandbox tools in rootless mode.
+``exec(user=...)`` is refused for any other user (``root`` too, unless the
+configuration sets ``root_as_user``) and Inspect installs its sandbox tools in
+rootless mode.
 
 A command with a timeout runs under ``EXEC_WRAPPER``, which ends every process
 the command started, both when the limit fires and when the command returns,
@@ -341,6 +342,10 @@ class ApptainerSandboxEnvironment(SandboxEnvironment):
                     raise
                 timeout = min(timeout or 0, retries.pop(0))
 
+    def _may_run_as(self, user: str) -> bool:
+        """Whether a command requested as `user` may run (as the invoking user)."""
+        return _is_current_user(user) or (user == "root" and self._cfg.root_as_user)
+
     @override
     async def exec(
         self,
@@ -353,7 +358,7 @@ class ApptainerSandboxEnvironment(SandboxEnvironment):
         timeout_retry: bool = True,
         concurrency: bool = True,
     ) -> ExecResult[str]:
-        if user is not None and not _is_current_user(user):
+        if user is not None and not self._may_run_as(user):
             raise SandboxUserUnsupportedError(
                 f"the apptainer sandbox cannot execute as {user!r}: commands run as "
                 "the invoking user and Apptainer has no user switching"
@@ -489,7 +494,7 @@ class ApptainerSandboxEnvironment(SandboxEnvironment):
 
     @override
     async def connection(self, *, user: str | None = None) -> SandboxConnection:
-        if user is not None and not _is_current_user(user):
+        if user is not None and not self._may_run_as(user):
             raise SandboxUserUnsupportedError("the apptainer sandbox has no user switching")
         if self._stopped:
             raise ConnectionError(f"the apptainer instance {self._name} is not running")

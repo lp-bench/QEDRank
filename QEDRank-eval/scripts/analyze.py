@@ -6,7 +6,10 @@ Columns: run, model, search, problem, epoch, correct, status, polarity, sessions
 provider_failures, session_ends, errors, tokens_in, tokens_cached, tokens_out, tokens_total, cost_usd, total_time_s,
 working_time_s, tool_calls, tool_errors, model_calls, max_tokens_stops, refusals,
 max_context, lines, proof_lines, compile_s, axioms, limit, objection, submitted, searches, urls,
-lean_urls.
+lean_urls, agent.
+agent is the agent of the run (task.py): inspect, or claude_code for the Claude Code CLI.
+Claude Code runs its tools itself, so its log has no tool events: its tool calls are taken
+from the model's replies (subagents included), its tool errors from the main conversation.
 tokens_in counts every input token, cached or not (Inspect's input_tokens leaves out
 the cache reads and writes that providers such as Anthropic report separately), so it
 means the same for every model; tokens_cached is the part read from the prompt cache.
@@ -21,7 +24,7 @@ problem (Pxxx_DISPROVE.lean): the one that passed, else the one the agent edited
 sessions_used counts the sessions the model worked in; provider_failures the sessions
 that ended in a provider error and were started again without counting.
 session_ends lists how each session ended (submit, token, working, error,
-provider_error, quota_error).
+provider_error, quota_error; agent=claude_code: finished instead of submit).
 max_tokens_stops counts replies cut off by the per-reply cap (MAX_TOKENS in
 run.sh; thinking counts against it), refusals the replies a safety classifier
 declined.  max_context is the largest prompt of a single model call (input
@@ -46,26 +49,44 @@ from pathlib import Path
 
 from inspect_ai.event import ModelEvent, ToolEvent
 from inspect_ai.log import list_eval_logs, read_eval_log
+from inspect_ai.model import ChatMessageTool
 
 COLS = ["run", "model", "search", "problem", "epoch", "correct", "status", "polarity", "sessions_used", "provider_failures",
         "session_ends", "errors", "tokens_in",
         "tokens_cached", "tokens_out", "tokens_total", "cost_usd", "total_time_s", "working_time_s", "tool_calls", "tool_errors",
         "model_calls", "max_tokens_stops", "refusals", "max_context", "lines", "proof_lines", "compile_s", "axioms", "limit",
-        "objection", "submitted", "searches", "urls", "code_urls"]
+        "objection", "submitted", "searches", "urls", "code_urls", "agent"]
 URL = re.compile(r"https?://[^\s'\"\\)>`]+")
 
 
+def tool_calls(sample) -> list[tuple[str, dict]]:
+    """(name, arguments) of every tool call: Inspect's tool events, or, for agent=claude_code,
+    whose log has none, the tool calls in the model's replies."""
+    calls = [(e.function, e.arguments) for e in sample.events if isinstance(e, ToolEvent)]
+    if calls:
+        return calls
+    return [(c.function, c.arguments) for e in sample.events if isinstance(e, ModelEvent) and e.output
+            for c in (e.output.message.tool_calls or [])]
+
+
+def tool_errors(sample) -> int:
+    errors = sum(isinstance(e, ToolEvent) and e.error is not None for e in sample.events)
+    if errors or any(isinstance(e, ToolEvent) for e in sample.events):
+        return errors
+    return sum(isinstance(m, ChatMessageTool) and m.error is not None for m in sample.messages)
+
+
 def web_use(sample) -> tuple[int, int, int]:
-    """Web searches, distinct URLs in shell and Python commands, and among them the .lean files
-    and GitHub repository addresses (code the agent may have copied)."""
+    """Web searches, distinct URLs in shell and Python commands (and pages fetched by Claude
+    Code's WebFetch), and among them the .lean files and GitHub repository addresses (code the
+    agent may have copied).  Tool names of both agents: web_search, bash, python (Inspect);
+    WebSearch, Bash, WebFetch (agent=claude_code)."""
     searches, urls = 0, set()
-    for e in sample.events:
-        if not isinstance(e, ToolEvent):
-            continue
-        if e.function == "web_search":
+    for function, arguments in tool_calls(sample):
+        if function in ("web_search", "WebSearch"):
             searches += 1
-        elif e.function in ("bash", "python"):
-            urls.update(URL.findall(json.dumps(e.arguments)))
+        elif function in ("bash", "python", "Bash", "WebFetch"):
+            urls.update(URL.findall(json.dumps(arguments)))
     code = sum(u.split("?")[0].endswith(".lean") or re.match(r"https?://([a-z.]*\.)?github(usercontent)?\.com/", u) is not None for u in urls)
     return searches, len(urls), code
 
@@ -123,8 +144,8 @@ def rows_for(log_dir: Path):
                 "cost_usd": cost(usage),
                 "total_time_s": round(s.total_time or 0),
                 "working_time_s": round(s.working_time or 0),
-                "tool_calls": sum(isinstance(e, ToolEvent) for e in s.events),
-                "tool_errors": sum(isinstance(e, ToolEvent) and e.error is not None for e in s.events),
+                "tool_calls": len(tool_calls(s)),
+                "tool_errors": tool_errors(s),
                 "model_calls": sum(isinstance(e, ModelEvent) for e in s.events),
                 "max_tokens_stops": stop_reasons(s).count("max_tokens"),
                 "refusals": stop_reasons(s).count("content_filter"),
@@ -139,6 +160,7 @@ def rows_for(log_dir: Path):
                 "searches": searches,
                 "urls": urls,
                 "code_urls": code_urls,
+                "agent": (log.eval.task_args or {}).get("agent", "inspect"),
             }
 
 

@@ -90,6 +90,25 @@ async def test_exec_as_other_user_refused(sandbox_env: SandboxEnvironment) -> No
         await sandbox_env.exec(["id"], user="root")
 
 
+async def test_root_as_user() -> None:
+    """With `root_as_user`, a command requested as root runs as the invoking user (as the
+    agents of inspect_swe need for their installs); another user is still refused."""
+    import os
+    from pathlib import Path
+
+    IMAGE = os.environ.get("INSPECT_APPTAINER_TEST_IMAGE", str(Path(__file__).parent / "alpine.sif"))
+    config = ApptainerSandboxConfig(image=IMAGE, workdir="/tmp", root_as_user=True)
+    envs = await ApptainerSandboxEnvironment.sample_init("root-as-user", config, {})
+    try:
+        env = envs["default"]
+        result = await env.exec(["id", "-u"], user="root")
+        assert result.success and result.stdout.strip() == str(os.geteuid()), result
+        with pytest.raises(SandboxUserUnsupportedError):
+            await env.exec(["id"], user="nobody")
+    finally:
+        await ApptainerSandboxEnvironment.sample_cleanup("root-as-user", config, envs, False)
+
+
 async def test_scratch_discarded_between_samples(sandbox_env: SandboxEnvironment) -> None:
     result = await sandbox_env.exec(["sh", "-c", "ls -A /tmp /var/tmp | grep -v ':' | grep -v '^$' | wc -l"])
     assert result.stdout.strip() == "0", f"scratch not fresh: {result.stdout!r}"

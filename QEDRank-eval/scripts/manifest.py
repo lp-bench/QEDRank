@@ -87,6 +87,9 @@ def main() -> None:
         "inspect_version": sh([sys.executable, "-c", "import inspect_ai;print(inspect_ai.__version__)"]),
         "inspect_apptainer_version": sh([sys.executable, "-c",
                                          "from importlib.metadata import version;print(version('inspect-apptainer'))"]),
+        **({"inspect_swe_version": sh([sys.executable, "-c",
+                                       "from importlib.metadata import version;print(version('inspect-swe'))"])}
+           if kv.get("agent") == "claude_code" else {}),
         "inspect_apptainer_commit": sh(["git", "-C", apptainer_src, "rev-parse", "HEAD"]) if apptainer_src else "",
         "inspect_apptainer_dirty": bool(apptainer_src and sh(["git", "-C", apptainer_src, "status", "--porcelain"])),
         "evaluation_code_sha256": _evaluation_code_hash(apptainer_src),

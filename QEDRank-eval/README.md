@@ -197,6 +197,8 @@ scripts/setup.sh python && . .venv/Scripts/activate   # Windows keeps the enviro
 | `SEARCH`                | `false`       | web search: plain Tavily results, every model   |
 | `NETWORK`               | = `SEARCH`    | internet access in the sandbox                  |
 | `SANDBOX`               | `apptainer`   | `apptainer` or `docker`                         |
+| `AGENT`                 | `inspect`     | `inspect` or `claude_code` (see below)          |
+| `CLAUDE_CODE_VERSION`   | `stable`      | Claude Code release: `stable`, `latest`, `2.1.326` ... |
 | `COMPARATOR`            | `on`          | second grading layer                            |
 | `SESSIONS`              | `4`           | sessions per problem                            |
 | `SESSION_OUTPUT_TOKENS` | `120000`      | output-token budget per session                 |
@@ -209,11 +211,38 @@ scripts/setup.sh python && . .venv/Scripts/activate   # Windows keeps the enviro
 
 Changing any setting that `manifest.json` records makes a new run.
 
+## Claude Code as the agent
+
+`AGENT=claude_code` replaces the ReAct agent of step 2 by the Claude Code CLI,
+Anthropic's own agent harness, running inside the same sandbox with its own
+tools (shell, file editing, search in files, subagents, to-do lists), its own
+system prompt and its own context compaction, plus the Lean language server.
+The package `inspect_swe` installs the CLI in the sandbox and routes its model
+calls back through Inspect, so the model, `EFFORT`, `MAX_TOKENS`, the session
+limits, the cost, the log and the grading stay the same; subagents and
+background calls use the evaluated model too. Sessions differ from step 3:
+there is no handoff note, and every later session resumes the same Claude Code
+conversation with the result of the check. With `SEARCH=true` the agent has
+Claude Code's WebSearch (the model provider's built-in search, Anthropic's for
+Claude) instead of the Tavily tool; with `NETWORK=true`, WebFetch and curl.
+`manifest.json` records the agent and the `inspect_swe` version, the sample's
+store the Claude Code release used, and `results.csv` the agent; run folders
+end in `_claude_code`. The CLI is downloaded on the host once (about 370 MB,
+cached in `~/.cache/inspect_swe`), so the host needs internet even for runs
+without network. Example, an open problem with search:
+
+```
+AGENT=claude_code IDS=P063 MODEL=anthropic/claude-opus-5-5 EFFORT=max SEARCH=true scripts/run.sh
+```
+
+The runs of the paper used `AGENT=inspect`.
+
 ## Repository layout
 
 ```
 proofbench_eval/task.py      Inspect task: agent, tools, sandbox, instructions
 proofbench_eval/sessions.py  sessions with handoff notes
+proofbench_eval/claude_code.py  AGENT=claude_code: sessions run by the Claude Code CLI, resuming its conversation
 proofbench_eval/scorer.py    two-layer grading in a fresh verifier container
 image/check_proof.py         layer 1: statement unchanged, imports, forbidden constructs, compile, axioms
 image/Dockerfile             sandbox image: Lean, Mathlib, statement library, lean-lsp-mcp,
@@ -234,6 +263,7 @@ data/model_prices.yml        list prices per million tokens, for Inspect's cost 
 tests/grader_attacks/        cheating attempts the grader must reject, and run.sh to check both layers
 tests/test_targets.py        proof or disproof: which file is graded and reported (fake sandbox, seconds)
 tests/mock_run.py            a whole two-session run with a scripted mock model, no API: notes, snapshot (Apptainer, 1 min)
+tests/claude_code_mock_run.py the same with AGENT=claude_code: the real CLI driven by a mock model, resume, objection (1 min)
 tests/provider_errors_run.py the same with a rate limit and a used-up daily limit: NOANSWER, not INCORRECT
 tests/zenodo_publish_guard.py the uploader with concurrent runs: another run's draft is waited for, a lock serializes uploads (fake API, seconds)
 tests/objection_run.py       a mock agent replies without a tool call (budget nudge), then submits FALSE:

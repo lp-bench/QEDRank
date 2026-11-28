@@ -5,7 +5,7 @@ the session's own tools and reaches the next session, the last session writes a 
 too, the unsolved attempt leaves a snapshot of the files the agent changed, and the
 edited disproof is the reported polarity.  About a minute; no Zenodo archive (run.sh is
 not used).
-usage: .venv/bin/python tests/mock_run.py [SIF] [PID]   (default proofbench-sandbox.sif P005)"""
+usage: .venv/bin/python tests/mock_run.py [SIF] [PID]   (default proofbench-sandbox.sif P006, an open problem)"""
 import base64
 import io
 import sys
@@ -24,7 +24,7 @@ from inspect_ai.model import ModelOutput, get_model  # noqa: E402
 from proofbench_eval.task import proofbench  # noqa: E402
 
 sif = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else str(ROOT / "proofbench-sandbox.sif")
-pid = sys.argv[2] if len(sys.argv) > 2 else "P005"
+pid = sys.argv[2] if len(sys.argv) > 2 else "P006"
 M = "mockllm/model"
 outputs = [
     ModelOutput.for_tool_call(model=M, tool_name="bash", tool_arguments={

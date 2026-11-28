@@ -3,6 +3,7 @@
 # (scripts/setup.sh) and the .sif from scripts/build_image.sh --apptainer or --sif;
 # SANDBOX=docker needs Docker and the image from scripts/build_image.sh.
 # usage: IDS="P083 P088 P090" MODEL=anthropic/claude-opus-5 EFFORT=high SEARCH=false scripts/run.sh
+#        AGENT=claude_code ... scripts/run.sh   (the Claude Code CLI as the agent, see proofbench_eval/claude_code.py)
 # The whole script is one block, read before it runs: editing run.sh during a run (bash
 # otherwise reads on from a byte offset) cannot break that run.
 {
@@ -15,6 +16,8 @@ SEARCH=${SEARCH:-false}            # true -> web search (proofbench_eval/search.
 SEARCH_PROVIDER=${SEARCH_PROVIDER:-tavily}
 NETWORK=${NETWORK:-$SEARCH}        # sandbox internet; default: only when search is on
 SANDBOX=${SANDBOX:-apptainer}      # apptainer | docker
+AGENT=${AGENT:-inspect}            # inspect: Inspect's agent loop with handoff notes | claude_code: the Claude Code CLI, sessions resume its conversation
+CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION:-stable}  # agent=claude_code only: stable | latest | a version such as 2.1.3
 SIF=${SIF:-proofbench-sandbox.sif} # image for the apptainer sandbox
 COMPARATOR=${COMPARATOR:-on}       # on | off: Comparator as the second grading layer
 EPOCHS=1  # one attempt per model and problem: a problem is never restarted from scratch
@@ -24,7 +27,7 @@ SESSION_OUTPUT_TOKENS=${SESSION_OUTPUT_TOKENS:-120000}
 SESSION_TOKENS=${SESSION_TOKENS:-40000000}     # safety cap on all tokens of a session: every step resends the context (mostly cache reads); 4M ended a session at 34k output, a step-heavy session reaching 120k output needs about 30M
 SESSION_WORKING_TIME=${SESSION_WORKING_TIME:-5400}
 TOOL_TIMEOUT=${TOOL_TIMEOUT:-1800}       # seconds per bash/python call, stated in the prompt; the call ends with everything it started
-NOTE_TOKENS=${NOTE_TOKENS:-32000}
+NOTE_TOKENS=${NOTE_TOKENS:-32000}       # handoff note (agent=inspect only)
 MAX_TOKENS=${MAX_TOKENS:-64000}           # cap per model reply, a safety cap (Opus pilot: at most 31k); about half of SESSION_OUTPUT_TOKENS
 REQUEST_TIMEOUT=${REQUEST_TIMEOUT:-3600}  # no retry of a model request starts after this many seconds
 ATTEMPT_TIMEOUT=${ATTEMPT_TIMEOUT:-2400}  # seconds per single attempt of a request (a 64k reply can take over 20 min)
@@ -40,7 +43,7 @@ export INSPECT_DISPLAY=${INSPECT_DISPLAY:-plain}
 if [ "$SANDBOX" = apptainer ]; then IMAGE=$(sha256sum "$SIF" | cut -c1-16); else IMAGE=; fi
 TIME_LIMIT=${TIME_LIMIT:-$((SESSIONS * SESSION_WORKING_TIME * 3))}  # wall clock per problem, all sessions
 IDS=${IDS:?problems to run, e.g. IDS="P083 P088 P090"}
-RUN_ID=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$(echo "$MODEL" | tr '/:' '__')_search-${SEARCH}}
+RUN_ID=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$(echo "$MODEL" | tr '/:' '__')_search-${SEARCH}$([ "$AGENT" = inspect ] || echo "_$AGENT")}
 LOG_DIR=logs/$RUN_ID
 # One folder per run.
 if [ -e "$LOG_DIR" ]; then echo "error: $LOG_DIR already exists; choose another RUN_ID" >&2; exit 1; fi
@@ -98,7 +101,8 @@ python3 scripts/manifest.py "$LOG_DIR" model="$MODEL" effort="$EFFORT" search="$
   session_output_tokens="$SESSION_OUTPUT_TOKENS" session_tokens="$SESSION_TOKENS" \
   session_working_time="$SESSION_WORKING_TIME" tool_timeout="$TOOL_TIMEOUT" note_tokens="$NOTE_TOKENS" max_tokens="$MAX_TOKENS" \
   request_timeout="$REQUEST_TIMEOUT" attempt_timeout="$ATTEMPT_TIMEOUT" max_samples="$MAX_SAMPLES" time_limit="$TIME_LIMIT" ids="$IDS" sandbox="$SANDBOX" comparator="$COMPARATOR" \
-  max_retries="$MAX_RETRIES" provider_retries="$PROVIDER_RETRIES" provider_backoff="$PROVIDER_BACKOFF" ${IMAGE:+image="$IMAGE"}
+  max_retries="$MAX_RETRIES" provider_retries="$PROVIDER_RETRIES" provider_backoff="$PROVIDER_BACKOFF" ${IMAGE:+image="$IMAGE"} \
+  agent="$AGENT" $([ "$AGENT" = claude_code ] && echo "claude_code_version=$CLAUDE_CODE_VERSION")
 
 inspect eval proofbench_eval/task.py@proofbench \
   --model "$MODEL" ${EFFORT:+--reasoning-effort "$EFFORT"} \
@@ -108,6 +112,7 @@ inspect eval proofbench_eval/task.py@proofbench \
   -T session_tokens="$SESSION_TOKENS" -T session_working_time="$SESSION_WORKING_TIME" -T tool_timeout="$TOOL_TIMEOUT" \
   -T note_tokens="$NOTE_TOKENS" -T comparator=$([ "$COMPARATOR" = on ] && echo true || echo false) \
   -T provider_retries="$PROVIDER_RETRIES" -T provider_backoff="$PROVIDER_BACKOFF" \
+  -T agent="$AGENT" -T claude_code_version="$CLAUDE_CODE_VERSION" \
   --epochs "$EPOCHS" --max-tokens "$MAX_TOKENS" --timeout "$REQUEST_TIMEOUT" --attempt-timeout "$ATTEMPT_TIMEOUT" --time-limit "$TIME_LIMIT" \
   --max-retries "$MAX_RETRIES" \
   --max-samples "$MAX_SAMPLES" --max-connections "$MAX_SAMPLES" --max-sandboxes "$MAX_SAMPLES" \

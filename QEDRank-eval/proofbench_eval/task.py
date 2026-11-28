@@ -33,6 +33,16 @@ Task parameters (pass with `-T name=value`):
               they are used up, or the account's budget is used up, an unsolved problem is
               scored NOANSWER (infrastructure), not INCORRECT
   provider_backoff  seconds to wait before such a retry, times the retry count (default 30)
+  agent       "inspect" (default): Inspect's agent loop with the tools above, sessions chained by
+              handoff notes (sessions.py); or "claude_code": the Claude Code CLI in the same
+              sandbox with its own tools and context management, later sessions resuming the
+              same conversation (claude_code.py).  The model, limits, grading and log are the
+              same; with search on, Claude Code uses its own WebSearch (the model provider's
+              built-in search, Anthropic's for Claude), not `search_provider`; Claude Code's
+              Bash, subagents and background calls all use the evaluated model.
+  claude_code_version  the Claude Code release for agent=claude_code: "stable" (default),
+              "latest" or a version such as "2.1.3"; downloaded on the host and copied into the
+              sandbox
 """
 
 import json
@@ -60,6 +70,7 @@ if str(ROOT) not in sys.path:  # Inspect loads this file by path, not as a packa
     sys.path.insert(0, str(ROOT))
 from proofbench_eval.scorer import PERMITTED_AXIOMS, lean_check  # noqa: E402
 from proofbench_eval.search import basic_anthropic_search, web_search  # noqa: E402
+from proofbench_eval.claude_code import claude_code_sessions  # noqa: E402
 from proofbench_eval.sessions import handoff_sessions  # noqa: E402
 
 INSTRUCTIONS = """\
@@ -108,6 +119,8 @@ WEB_ON = """\
    the source in a comment).  What is graded is a complete, verified proof
    of the given statement; originality is not required.
 """
+# The same for agent=claude_code, whose web tools are its own WebSearch and WebFetch.
+WEB_ON_CLAUDE_CODE = WEB_ON.replace("the `web_search` tool", "the WebSearch and WebFetch tools")
 WEB_NET = """\
 5. You have internet access through `curl` in the shell (no search tool):
    you may read pages and download files, and use what you find (copy it
@@ -180,7 +193,7 @@ def qualified_theorem(text: str, pid: str) -> str:
 
 def load_samples(
     statements: str, ids: str | list[str], project_dir: str, comparator: bool = True,
-    tool_timeout: int = 1800, search: bool = False, network: bool = False,
+    tool_timeout: int = 1800, search: bool = False, network: bool = False, agent: str = "inspect",
 ) -> list[Sample]:
     root = Path(statements)
     if not root.is_absolute():  # Inspect runs tasks from the task file's directory
@@ -248,7 +261,8 @@ def load_samples(
                     axioms=axiom_list(axioms),
                     tool_limit=duration(tool_timeout),
                     constructive="" if "Classical.choice" in axioms else CONSTRUCTIVE,
-                    web=(WEB_ON if search else WEB_NET if network else WEB_OFF).format(pid=pid),
+                    web=((WEB_ON_CLAUDE_CODE if agent == "claude_code" else WEB_ON) if search
+                         else WEB_NET if network else WEB_OFF).format(pid=pid),
                 ),
                 target=theorem,
                 files=files,
@@ -291,25 +305,25 @@ def proofbench(
     comparator: bool = True,
     provider_retries: int = 2,
     provider_backoff: float = 30.0,
+    agent: str = "inspect",
+    claude_code_version: str = "stable",
 ) -> Task:
+    if agent not in ("inspect", "claude_code"):
+        raise ValueError(f"unknown agent {agent!r}; use inspect or claude_code")
+    # The Lean server gets only this environment (nothing is inherited from the image), so it
+    # needs the image's PATH and ELAN_HOME to find lake.
+    lean_env = {"LEAN_PROJECT_PATH": project_dir, "PATH": IMAGE_PATH, "ELAN_HOME": "/opt/elan",
+                "HOME": "/root" if sandbox == "docker" else "/tmp"}
     tools = [bash(timeout=tool_timeout), python(timeout=tool_timeout), text_editor(timeout=tool_timeout)]
-    if lean_mcp:
-        # The server gets only this environment (nothing is inherited from the
-        # image), so it needs the image's PATH and ELAN_HOME to find lake.
-        server = mcp_server_sandbox(
-            name="lean",
-            command="lean-lsp-mcp",
-            cwd=project_dir,
-            env={"LEAN_PROJECT_PATH": project_dir, "PATH": IMAGE_PATH, "ELAN_HOME": "/opt/elan",
-                 "HOME": "/root" if sandbox == "docker" else "/tmp"},
-        )
+    if lean_mcp and agent == "inspect":
+        server = mcp_server_sandbox(name="lean", command="lean-lsp-mcp", cwd=project_dir, env=lean_env)
         # Without network the web-backed search tools only return errors; the
         # same subset is removed for every model.  Names as of lean-lsp-mcp 0.31.
         if network:
             tools.append(mcp_tools(server))
         else:
             tools.append(mcp_tools(server, tools=LEAN_MCP_OFFLINE_TOOLS))
-    if search:
+    if search and agent == "inspect":
         if search_provider == "anthropic":
             basic_anthropic_search()
             tools.append(builtin_web_search(["anthropic"]))
@@ -342,30 +356,50 @@ def proofbench(
                 workdir=project_dir,
                 # second, always-offline instance where the scorer grades
                 services={"verifier": {"network": "none"}},
+                # inspect_swe installs Claude Code as root under /var/tmp
+                root_as_user=agent == "claude_code",
             ),
         )
     else:
         raise ValueError(f"unknown sandbox {sandbox!r}; use docker or apptainer")
 
-    solver = handoff_sessions(
-        tools,
-        sessions=sessions,
-        output_tokens=session_output_tokens,
-        total_tokens=session_tokens,
-        working_seconds=session_working_time,
-        note_tokens=note_tokens,
-        provider_retries=provider_retries,
-        provider_backoff=provider_backoff,
-    )
+    if agent == "claude_code":
+        solver = claude_code_sessions(
+            sessions=sessions,
+            output_tokens=session_output_tokens,
+            total_tokens=session_tokens,
+            working_seconds=session_working_time,
+            tool_timeout=tool_timeout,
+            network=network,
+            search=search,
+            lean_mcp=lean_mcp,
+            lean_mcp_env=lean_env,
+            project_dir=project_dir,
+            version=claude_code_version,
+            provider_retries=provider_retries,
+            provider_backoff=provider_backoff,
+        )
+    else:
+        solver = handoff_sessions(
+            tools,
+            sessions=sessions,
+            output_tokens=session_output_tokens,
+            total_tokens=session_tokens,
+            working_seconds=session_working_time,
+            note_tokens=note_tokens,
+            provider_retries=provider_retries,
+            provider_backoff=provider_backoff,
+        )
 
     return Task(
-        dataset=load_samples(statements, ids, project_dir, comparator, tool_timeout, search, network),
+        dataset=load_samples(statements, ids, project_dir, comparator, tool_timeout, search, network, agent),
         solver=solver,
         scorer=lean_check(),
         sandbox=sandbox_spec,
         metadata={
             "search": search,
-            "search_provider": search_provider if search else None,
+            # agent=claude_code: its WebSearch, served by the model provider's own search
+            "search_provider": (search_provider if agent == "inspect" else "claude_code_websearch") if search else None,
             "network": network,
             "lean_mcp": lean_mcp,
             "sandbox_type": sandbox,
@@ -378,5 +412,7 @@ def proofbench(
             "comparator": comparator,
             "provider_retries": provider_retries,
             "provider_backoff": provider_backoff,
+            "agent": agent,
+            "claude_code_version": claude_code_version if agent == "claude_code" else None,
         },
     )

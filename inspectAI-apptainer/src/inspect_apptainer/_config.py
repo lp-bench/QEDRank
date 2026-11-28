@@ -63,6 +63,14 @@ class ApptainerSandboxConfig(BaseModel, frozen=True):
     fakeroot: bool = False
     """Start the instance with ``--fakeroot`` (appear as root inside)."""
 
+    root_as_user: bool = False
+    """Run a command requested as ``root`` as the invoking user instead of
+    refusing it.  For agents that install their own files as ``root`` into
+    the writable paths (e.g. the agents of ``inspect_swe``, which ``mkdir`` and
+    ``chmod`` under ``/var/tmp``): there the invoking user may do the same.  A
+    command that really needs root then fails like any failing command.  Other
+    users are still refused."""
+
     apptainer: str | None = None
     """Path or name of the Apptainer binary; by default ``apptainer`` is used,
     then ``singularity``."""
