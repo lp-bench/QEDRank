@@ -19,6 +19,7 @@ SANDBOX=${SANDBOX:-apptainer}      # apptainer | docker
 AGENT=${AGENT:-inspect}            # inspect: Inspect's agent loop with handoff notes | claude_code: the Claude Code CLI, sessions resume its conversation
 CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION:-stable}  # agent=claude_code only: stable | latest | a version such as 2.1.3
 SIF=${SIF:-proofbench-sandbox.sif} # image for the apptainer sandbox
+STATEMENTS=${STATEMENTS:-proofbench}  # clone of the statements repository (another one, e.g. Open-Bench, needs its own image: build_image.sh ... PATH)
 COMPARATOR=${COMPARATOR:-on}       # on | off: Comparator as the second grading layer
 EPOCHS=1  # one attempt per model and problem: a problem is never restarted from scratch
 # Sessions with handoff: the output-token budget ends a session; the others are safety caps.
@@ -36,7 +37,9 @@ PROVIDER_RETRIES=${PROVIDER_RETRIES:-2}   # a session ended by a provider error 
 PROVIDER_BACKOFF=${PROVIDER_BACKOFF:-30}  # seconds before such a retry, times the retry count
 MAX_SAMPLES=${MAX_SAMPLES:-4}             # problems in parallel (one model connection and one sandbox each)
 TAGS=${TAGS:-proofbench}                  # Inspect log tags, e.g. TAGS=proofbench,pilot
-ZENODO=${ZENODO:-on}                      # on | off | force: archive the run on Zenodo when it ends (on: only if complete)
+# on | off | force: archive the run on Zenodo when it ends (on: only if complete); off by default for
+# statements other than the LPBench ones, which may hold unpublished material
+ZENODO=${ZENODO:-$([ "$STATEMENTS" = proofbench ] && echo on || echo off)}
 # INSPECT_DISPLAY=conversation makes Inspect run one sample at a time; use `inspect view` to follow runs.
 export INSPECT_DISPLAY=${INSPECT_DISPLAY:-plain}
 [ "$INSPECT_DISPLAY" = conversation ] && echo "note: conversation display runs one sample at a time" >&2
@@ -102,7 +105,8 @@ python3 scripts/manifest.py "$LOG_DIR" model="$MODEL" effort="$EFFORT" search="$
   session_working_time="$SESSION_WORKING_TIME" tool_timeout="$TOOL_TIMEOUT" note_tokens="$NOTE_TOKENS" max_tokens="$MAX_TOKENS" \
   request_timeout="$REQUEST_TIMEOUT" attempt_timeout="$ATTEMPT_TIMEOUT" max_samples="$MAX_SAMPLES" time_limit="$TIME_LIMIT" ids="$IDS" sandbox="$SANDBOX" comparator="$COMPARATOR" \
   max_retries="$MAX_RETRIES" provider_retries="$PROVIDER_RETRIES" provider_backoff="$PROVIDER_BACKOFF" ${IMAGE:+image="$IMAGE"} \
-  agent="$AGENT" $([ "$AGENT" = claude_code ] && echo "claude_code_version=$CLAUDE_CODE_VERSION")
+  agent="$AGENT" $([ "$AGENT" = claude_code ] && echo "claude_code_version=$CLAUDE_CODE_VERSION") \
+  statements="$STATEMENTS"
 
 inspect eval proofbench_eval/task.py@proofbench \
   --model "$MODEL" ${EFFORT:+--reasoning-effort "$EFFORT"} \
@@ -112,7 +116,7 @@ inspect eval proofbench_eval/task.py@proofbench \
   -T session_tokens="$SESSION_TOKENS" -T session_working_time="$SESSION_WORKING_TIME" -T tool_timeout="$TOOL_TIMEOUT" \
   -T note_tokens="$NOTE_TOKENS" -T comparator=$([ "$COMPARATOR" = on ] && echo true || echo false) \
   -T provider_retries="$PROVIDER_RETRIES" -T provider_backoff="$PROVIDER_BACKOFF" \
-  -T agent="$AGENT" -T claude_code_version="$CLAUDE_CODE_VERSION" \
+  -T agent="$AGENT" -T claude_code_version="$CLAUDE_CODE_VERSION" -T statements="$STATEMENTS" \
   --epochs "$EPOCHS" --max-tokens "$MAX_TOKENS" --timeout "$REQUEST_TIMEOUT" --attempt-timeout "$ATTEMPT_TIMEOUT" --time-limit "$TIME_LIMIT" \
   --max-retries "$MAX_RETRIES" \
   --max-samples "$MAX_SAMPLES" --max-connections "$MAX_SAMPLES" --max-sandboxes "$MAX_SAMPLES" \

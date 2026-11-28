@@ -198,6 +198,8 @@ scripts/setup.sh python && . .venv/Scripts/activate   # Windows keeps the enviro
 | `NETWORK`               | = `SEARCH`    | internet access in the sandbox                  |
 | `SANDBOX`               | `apptainer`   | `apptainer` or `docker`                         |
 | `AGENT`                 | `inspect`     | `inspect` or `claude_code` (see below)          |
+| `STATEMENTS`            | `proofbench`  | statements repository; another one needs its own image (`build_image.sh ... PATH`) |
+| `ZENODO`                | `on`          | archive the run; `off` by default for other `STATEMENTS` |
 | `CLAUDE_CODE_VERSION`   | `stable`      | Claude Code release: `stable`, `latest`, `2.1.326` ... |
 | `COMPARATOR`            | `on`          | second grading layer                            |
 | `SESSIONS`              | `4`           | sessions per problem                            |
