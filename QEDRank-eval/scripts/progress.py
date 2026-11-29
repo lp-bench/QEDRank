@@ -92,18 +92,32 @@ def main() -> None:
                         str(resolve(x.get("text", ""))) for x in content or [] if isinstance(x, dict) and x.get("type") == "text")
                     if text and str(text).strip():
                         last_text = str(text)
-            records = store.get("sessions", [])
-            counted = [r for r in records if r.get("counted", True)]
+            # the live buffer does not carry the store's session records, so the sessions come
+            # from the solver's "session N" spans; model calls belong to the latest span begun
+            # before them
+            spans = sorted((e["timestamp"], str(e.get("name"))) for e in events
+                           if e.get("event") == "span_begin" and str(e.get("name", "")).startswith("session "))
+            per: dict[str, list[int]] = {name: [0, 0] for _, name in spans}
+            for e in models:
+                before = [name for t, name in spans if t <= e.get("timestamp", "")]
+                if before:
+                    per[before[-1]][0] += 1
+                    per[before[-1]][1] += ((e["output"] or {}).get("usage") or {}).get("output_tokens") or 0
+            records = {f"session {r.get('session')}": r for r in store.get("sessions", [])}
             start = datetime.fromisoformat(stamps[0]) if stamps else None
             now = datetime.now(timezone.utc)
             hours = (now - start).total_seconds() / 3600 if start else None
             elapsed = "?" if hours is None else f"{hours * 60:.0f} min" if hours < 2 else f"{hours:.1f} h"
             last_event = f"{(now - datetime.fromisoformat(stamps[-1])).total_seconds() / 60:.0f} min ago" if stamps else "?"
-            print(f"== {s.id} (epoch {s.epoch}): running {elapsed}, last event {last_event}; "
-                  f"session {len(counted) + 1} in progress, {len(counted)} finished")
-            for r in records:
-                print(f"   session {r.get('session')}: {r.get('ended_by')}, {r.get('output_tokens', 0):,} output tokens, "
-                      f"passed={r.get('passed')}, {short('; '.join(r.get('errors') or []), 80)}")
+            current = spans[-1][1] if spans else "?"
+            print(f"== {s.id} (epoch {s.epoch}): running {elapsed}, last event {last_event}; {current} in progress")
+            for t, name in spans:
+                calls_n, out = per[name]
+                line = f"   {name} (from {t[11:16]} UTC): {calls_n} model calls, {out:,} output tokens"
+                r = records.get(name)
+                if r:
+                    line += f", ended by {r.get('ended_by')}, passed={r.get('passed')}, {short('; '.join(r.get('errors') or []), 80)}"
+                print(line)
             print(f"   model calls {len(models)}, output tokens {usage['output_tokens']:,}, cache reads "
                   f"{usage['input_tokens_cache_read']:,}, cache writes {usage['input_tokens_cache_write']:,}; cost so far ${cost:,.2f}")
             print(f"   tool calls {len(calls)}: " + ", ".join(f"{f} {n}" for f, n in Counter(f for f, _ in calls).most_common()))
