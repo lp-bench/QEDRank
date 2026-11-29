@@ -201,6 +201,7 @@ scripts/setup.sh python && . .venv/Scripts/activate   # Windows keeps the enviro
 | `STATEMENTS`            | `proofbench`  | statements repository; another one needs its own image (`build_image.sh ... PATH`) |
 | `ZENODO`                | `on`          | archive the run; `off` by default for other `STATEMENTS` |
 | `CLAUDE_CODE_VERSION`   | `stable`      | Claude Code release: `stable`, `latest`, `2.1.326` ... |
+| `RUSH`                  | `off`         | `on`: the "Open-problem Rush" prompt for a long research run (Claude Code only) |
 | `COMPARATOR`            | `on`          | second grading layer                            |
 | `SESSIONS`              | `4`           | sessions per problem                            |
 | `SESSION_OUTPUT_TOKENS` | `120000`      | output-token budget per session                 |
@@ -238,6 +239,15 @@ AGENT=claude_code IDS=P063 MODEL=anthropic/claude-opus-5-5 EFFORT=max SEARCH=tru
 ```
 
 The runs of the paper used `AGENT=inspect`.
+
+For a long research run on an open problem, `RUSH=on` replaces the paragraph of the first prompt
+on how a session ends by the "Open-problem Rush" text (`FIRST_RUSH` in
+`proofbench_eval/claude_code.py`): it states the number of sessions and their budget and asks
+the agent not to stop early, and every later session asks it to continue. Background material
+for a problem, such as the manuscript its statement library formalises, goes into a
+`materials/` folder next to the problem file in the statements repository: its committed files
+are copied into the sandbox at `Submission/Pxxx/materials/` and named in the prompt; they are
+never graded.
 
 ## Repository layout
 

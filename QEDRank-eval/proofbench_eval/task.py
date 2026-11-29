@@ -43,6 +43,11 @@ Task parameters (pass with `-T name=value`):
   claude_code_version  the Claude Code release for agent=claude_code: "stable" (default),
               "latest" or a version such as "2.1.3"; downloaded on the host and copied into the
               sandbox
+  rush        agent=claude_code only: the "Open-problem Rush" prompt for a long research run on
+              an open problem (claude_code.FIRST_RUSH): it states the number of sessions and
+              their budget and asks the agent not to stop early (default False)
+A problem folder with a `materials/` folder (committed files) gets it copied into the sandbox
+at `Submission/Pxxx/materials/` and named in the prompt (MATERIALS); it is never graded.
 """
 
 import json
@@ -78,7 +83,7 @@ You are proving a theorem in Lean 4 with Mathlib.
 
 The file `{submission}` states the theorem `{theorem}` with its proof
 replaced by `sorry`.  Replace every `sorry` in it with a complete proof.
-{open_problem}
+{open_problem}{materials}
 Rules, checked automatically after you submit:
 1. The theorem statement, every definition in the file, and their order must
    stay exactly as given.  You may add helper lemmas and definitions above
@@ -165,6 +170,15 @@ language-server tools is `{dis_submission_rel}`.
 """
 
 
+# Added to INSTRUCTIONS for a problem whose folder in the statements repository has a
+# `materials/` folder (committed files only): background the agent may read, for example the
+# manuscript a statement library formalises.  It is copied into the sandbox, never graded.
+MATERIALS = """
+Background material for this problem is in `{dir}/`: {names}.  It is not graded;
+read it as you would a colleague's notes.
+"""
+
+
 def strip_comments(text: str) -> str:
     text = re.sub(r"/-.*?-/", "", text, flags=re.S)
     return re.sub(r"--[^\n]*", "", text)
@@ -248,6 +262,15 @@ def load_samples(
                 project_dir=project_dir,
                 pid=pid,
             )
+        # Background material: the committed files of the problem's `materials/` folder.
+        materials_dir = f"ProofBench/PROBLEMS/{pid}/materials"
+        listed = git("ls-files", "--", materials_dir)
+        names = []
+        for rel in sorted(listed.splitlines()) if listed else []:
+            sub = Path(rel).relative_to(materials_dir).as_posix()
+            files[f"{project_dir}/Submission/{pid}/materials/{sub}"] = str(root / rel)
+            names.append(f"`{sub}`")
+        materials = MATERIALS.format(dir=f"Submission/{pid}/materials", names=", ".join(names)) if names else ""
         samples.append(
             Sample(
                 id=pid,
@@ -258,6 +281,7 @@ def load_samples(
                     theorem=theorem,
                     project_dir=project_dir,
                     open_problem=open_problem,
+                    materials=materials,
                     axioms=axiom_list(axioms),
                     tool_limit=duration(tool_timeout),
                     constructive="" if "Classical.choice" in axioms else CONSTRUCTIVE,
@@ -307,9 +331,12 @@ def proofbench(
     provider_backoff: float = 30.0,
     agent: str = "inspect",
     claude_code_version: str = "stable",
+    rush: bool = False,
 ) -> Task:
     if agent not in ("inspect", "claude_code"):
         raise ValueError(f"unknown agent {agent!r}; use inspect or claude_code")
+    if rush and agent != "claude_code":
+        raise ValueError("rush=true is a prompt of agent=claude_code")
     # The Lean server gets only this environment (nothing is inherited from the image), so it
     # needs the image's PATH and ELAN_HOME to find lake.
     lean_env = {"LEAN_PROJECT_PATH": project_dir, "PATH": IMAGE_PATH, "ELAN_HOME": "/opt/elan",
@@ -375,6 +402,7 @@ def proofbench(
             lean_mcp_env=lean_env,
             project_dir=project_dir,
             version=claude_code_version,
+            rush=rush,
             provider_retries=provider_retries,
             provider_backoff=provider_backoff,
         )
@@ -413,5 +441,6 @@ def proofbench(
             "provider_backoff": provider_backoff,
             "agent": agent,
             "claude_code_version": claude_code_version if agent == "claude_code" else None,
+            "rush": rush,
         },
     )

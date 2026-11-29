@@ -10,7 +10,10 @@ runs in the sandbox, the Lean MCP server starts and the web tools are off, the s
 of the changed file, and the verdict (unsolved).  A few minutes the first time (the CLI is
 downloaded on the host and cached); no Zenodo archive (run.sh is not used).
 
-usage: [STATEMENTS=DIR] .venv/bin/python tests/claude_code_mock_run.py [SIF] [PID]
+With RUSH=1 the run uses the "Open-problem Rush" prompt, and the checks include its texts; a
+problem with a `materials/` folder must find it in the sandbox and in the prompt.
+
+usage: [STATEMENTS=DIR] [RUSH=1] .venv/bin/python tests/claude_code_mock_run.py [SIF] [PID]
        (default proofbench-sandbox.sif P005; e.g. STATEMENTS=../../2_lean-benchmarks/open-bench
        with openbench-P063-sandbox.sif P063)"""
 import os
@@ -30,7 +33,10 @@ pid = sys.argv[2] if len(sys.argv) > 2 else "P005"
 M = "mockllm/model"
 MARK = "-- claude code was here"
 STATEMENTS = os.environ.get("STATEMENTS", "proofbench")
-seen: dict[str, list] = {"session2_input": [], "side_calls": [], "tools": [], "compile": []}
+RUSH = bool(os.environ.get("RUSH"))
+MATERIALS = sorted(f.name for f in (Path(STATEMENTS) if Path(STATEMENTS).is_absolute() else ROOT / STATEMENTS)
+                   .joinpath("ProofBench/PROBLEMS", pid, "materials").glob("*") if f.is_file())
+seen: dict[str, list] = {"session2_input": [], "side_calls": [], "tools": [], "compile": [], "first_prompt": []}
 
 
 def mock(input, tools, tool_choice, config) -> ModelOutput:
@@ -47,15 +53,18 @@ def mock(input, tools, tool_choice, config) -> ModelOutput:
     if "This is session 2" in text:
         seen["session2_input"] = list(input)
         return ModelOutput.from_content(model=M, content="FALSE: mock objection")
+    # the task prompt: the first user message (Claude Code may add system messages after it)
+    seen["first_prompt"].append(next((m.text for m in input if isinstance(m, ChatMessageUser)), ""))
     return ModelOutput.for_tool_call(model=M, tool_name="Bash", tool_arguments={
         "command": f"echo '{MARK}' >> /opt/proofbench/Submission/{pid}.lean && cd /opt/proofbench"
-                   f" && lake build Submission.{pid} 2>&1 | tail -4  # https://github.com/example/mock",
+                   f" && lake build Submission.{pid} 2>&1 | tail -4 && ls Submission/{pid}/materials 2>/dev/null"
+                   "  # https://github.com/example/mock",
         "description": "mark the problem file"})
 
 
 with tempfile.TemporaryDirectory() as logdir:
     task = proofbench(ids=pid, sandbox="apptainer", sif=sif, network=False, sessions=2,
-                      session_working_time=900, agent="claude_code", statements=STATEMENTS)
+                      session_working_time=900, agent="claude_code", statements=STATEMENTS, rush=RUSH)
     log = inspect_eval(task, model=get_model(M, custom_outputs=mock), log_dir=logdir, display="none")[0]
     log = read_eval_log(log.location)  # the samples, read before the folder is removed
 
@@ -91,6 +100,15 @@ check("snapshot holds the changed problem file",
       any(p.endswith(f"Submission/{pid}.lean") for p, _ in snapshot.get("files", [])), str(snapshot.get("files"))[:300])
 score = next(iter(sample.scores.values())) if sample.scores else None
 check("scored unsolved", score is not None and score.value == "I", str(score))
+first = seen["first_prompt"][0] if seen["first_prompt"] else ""
+later = next((m.text for m in resumed if isinstance(m, ChatMessageUser) and "This is session 2" in m.text), "")
+check("the prompts are those of the mode (" + ("rush" if RUSH else "default") + ")",
+      ("Open-problem Rush" in first and "Continue the research" in later) if RUSH
+      else ("How a session ends" in first and "Finish as before" in later), first[-400:])
+if MATERIALS:
+    check("the materials are named in the prompt and are in the sandbox",
+          all(f"`{m}`" in first for m in MATERIALS) and all(m in "".join(seen["compile"]) for m in MATERIALS),
+          f"{MATERIALS}; {str(seen['compile'])[:300]}")
 tools = seen["tools"]
 check("the problem file compiles in the sandbox (with its sorry)",
       any("Build completed successfully" in c and "error:" not in c for c in seen["compile"]), str(seen["compile"])[:600])

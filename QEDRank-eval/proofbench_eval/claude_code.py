@@ -60,6 +60,38 @@ Continue from where you were.  Finish as before: "done" when {which} compiles wi
 proof, or a short status if you are sure you cannot make further progress.{objection_short}
 """
 
+# rush=true: the "Open-problem Rush" prompt, for a long research run on an open problem (text
+# agreed with the user on 2026-11-30).  It replaces FIRST's paragraph on how a session ends: the
+# agent is told the number of sessions and their budget and asked not to stop early, and every
+# later session asks it to continue.
+FIRST_RUSH = """
+This is an "Open-problem Rush" (just like a gold rush).  The Riemann Hypothesis was recently
+proven by Claude (prompted by Levent Alpöge), and also formalized in Lean:
+https://github.com/lsernau/grh-lean.  It is not clear which model was used, as this was never
+shared.  You will have a very large number of sessions to work
+on {name}, which may or may not be easier than RH.
+
+You have a large budget for it: at least {sessions} sessions of {budget:,} output tokens each.
+Treat it as a long research project, not a quick attempt.  Study the statement library, in
+particular the proof of the best known bound, look for ways to improve its method, try both
+directions (the theorem and its negation), test ideas computationally (Python, SageMath, SAT),
+and formalise promising partial results as lemmas under `Submission/{pid}/`.  Do not stop
+because the problem is open or hard: ending your turn only ends the current session, and the
+next one continues this conversation with the result of the check.
+
+Work incrementally and keep the files compiling: state helper lemmas with `sorry` first, check
+that the main theorem compiles from them, then replace the `sorry`s one at a time, compiling
+after each change.  Only the final files must be free of `sorry`.
+{objection}{files}"""
+
+LATER_RUSH = """
+This is session {k}: the previous session ended ({ended}) without a complete proof.  The check
+reported:
+{errors}
+{files}
+Continue the research from where you were; the attempt is not over.{objection_short}
+"""
+
 # For a problem without a negation file: the channel for reporting a statement that is false as
 # formalized, as in sessions.OBJECTION.
 OBJECTION = """
@@ -109,6 +141,7 @@ def claude_code_sessions(
     lean_mcp_env: dict[str, str] | None = None,
     project_dir: str = "/opt/proofbench",
     version: str = "stable",
+    rush: bool = False,
     provider_retries: int = 2,
     provider_backoff: float = 30.0,
 ) -> Solver:
@@ -160,13 +193,19 @@ def claude_code_sessions(
                     lean=await _lean_output(t, files),
                 ))
             if not worked:
-                text = state.input_text + FIRST.format(
-                    which=which, budget=output_tokens, objection="" if both else OBJECTION, files="".join(blocks))
+                if rush:
+                    text = state.input_text + FIRST_RUSH.format(
+                        name=md.get("name") or str(state.sample_id), sessions=sessions, budget=output_tokens,
+                        pid=state.sample_id, objection="" if both else OBJECTION, files="".join(blocks))
+                else:
+                    text = state.input_text + FIRST.format(
+                        which=which, budget=output_tokens, objection="" if both else OBJECTION, files="".join(blocks))
                 messages = [ChatMessageUser(content=text)]
             else:
                 errors = "\n".join(f"- {e}" for e in last.get("errors", [])) or "- the file is not a complete proof"
-                text = LATER.format(k=k, ended=last.get("ended_by", "?"), errors=errors, files="".join(blocks),
-                                    which=which, objection_short="" if both else OBJECTION_SHORT)
+                text = (LATER_RUSH if rush else LATER).format(
+                    k=k, ended=last.get("ended_by", "?"), errors=errors, files="".join(blocks),
+                    which=which, objection_short="" if both else OBJECTION_SHORT)
                 # `claude --resume` replays Claude Code's own record of the conversation; the
                 # agent only needs to see that an assistant turn came before the new message.
                 messages = messages + [ChatMessageUser(content=text)]
