@@ -69,7 +69,7 @@ IMAGE_PATH = "/opt/elan/bin:/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sb
 if str(ROOT) not in sys.path:  # Inspect loads this file by path, not as a package
     sys.path.insert(0, str(ROOT))
 from proofbench_eval.scorer import PERMITTED_AXIOMS, lean_check  # noqa: E402
-from proofbench_eval.search import basic_anthropic_search, web_search  # noqa: E402
+from proofbench_eval.search import ANTHROPIC_BASIC_SEARCH, web_search  # noqa: E402
 from proofbench_eval.claude_code import claude_code_sessions  # noqa: E402
 from proofbench_eval.sessions import handoff_sessions  # noqa: E402
 
@@ -325,8 +325,7 @@ def proofbench(
             tools.append(mcp_tools(server, tools=LEAN_MCP_OFFLINE_TOOLS))
     if search and agent == "inspect":
         if search_provider == "anthropic":
-            basic_anthropic_search()
-            tools.append(builtin_web_search(["anthropic"]))
+            tools.append(builtin_web_search([ANTHROPIC_BASIC_SEARCH]))
         elif search_provider == "tavily":
             tools.append(web_search())
         else:

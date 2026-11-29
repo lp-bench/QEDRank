@@ -12,9 +12,9 @@ command would be refused.  Each ``exec`` writes ``export`` lines and the
 quoted command to a file in a per-sample control directory (bound read-only
 at ``/.inspect-apptainer``) and deletes it afterwards.
 Commands run as the invoking user: Apptainer has no user switching, so
-``exec(user=...)`` is refused for any other user (``root`` too, unless the
-configuration sets ``root_as_user``) and Inspect installs its sandbox tools in
-rootless mode.
+``exec(user=...)``, ``read_file(user=...)`` and ``write_file(user=...)`` are
+refused for any other user (``root`` too, unless the configuration sets
+``root_as_user``) and Inspect installs its sandbox tools in rootless mode.
 
 A command with a timeout runs under ``EXEC_WRAPPER``, which ends every process
 the command started, both when the limit fires and when the command returns,
@@ -428,8 +428,16 @@ class ApptainerSandboxEnvironment(SandboxEnvironment):
         path = PurePosixPath(file)
         return str(path if path.is_absolute() else PurePosixPath(self._cfg.workdir) / path)
 
+    def _check_user(self, user: str | None) -> None:
+        if user is not None and not self._may_run_as(user):
+            raise SandboxUserUnsupportedError(
+                f"the apptainer sandbox cannot access files as {user!r}: it runs as the "
+                "invoking user and Apptainer has no user switching"
+            )
+
     @override
-    async def write_file(self, file: str, contents: str | bytes) -> None:
+    async def write_file(self, file: str, contents: str | bytes, *, user: str | None = None) -> None:
+        self._check_user(user)
         target = self._resolve(file)
         parent = PurePosixPath(target).parent.as_posix()
         result = await self.exec(_shell('mkdir -p -- "$1"', parent), timeout=120)
@@ -456,13 +464,14 @@ class ApptainerSandboxEnvironment(SandboxEnvironment):
             raise RuntimeError(f"failed to write {file}: {result.stderr}")
 
     @overload
-    async def read_file(self, file: str, text: Literal[True] = True) -> str: ...
+    async def read_file(self, file: str, text: Literal[True] = True, *, user: str | None = None) -> str: ...
 
     @overload
-    async def read_file(self, file: str, text: Literal[False]) -> bytes: ...
+    async def read_file(self, file: str, text: Literal[False], *, user: str | None = None) -> bytes: ...
 
     @override
-    async def read_file(self, file: str, text: bool = True) -> Union[str, bytes]:
+    async def read_file(self, file: str, text: bool = True, *, user: str | None = None) -> Union[str, bytes]:
+        self._check_user(user)
         limit = SandboxEnvironmentLimits.MAX_READ_FILE_SIZE
         args, script = self._prepare(
             _shell(_READ_SCRIPT, self._resolve(file), str(limit)), None, None

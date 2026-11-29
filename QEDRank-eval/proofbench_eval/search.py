@@ -12,7 +12,7 @@ When Tavily refuses every request (credits used up, key rejected), the tool rais
 `SearchUnavailable` instead of reporting an error to the agent: see that class.
 
 Alternative for Claude models (SEARCH_PROVIDER=anthropic): Anthropic's built-in
-search, as in IMProofBench, in its basic version (see `basic_anthropic_search`).
+search, as in IMProofBench, in its basic version (see `ANTHROPIC_BASIC_SEARCH`).
 """
 
 import asyncio
@@ -84,17 +84,9 @@ def web_search(max_results: int = 5) -> Tool:
     return execute
 
 
-def basic_anthropic_search() -> None:
-    """Make Inspect send Anthropic's basic search and fetch tools (web_search_20250305,
-    web_fetch_20250910) instead of the versions with dynamic filtering, which Inspect
-    0.3.276 always chooses for current Claude models and which run code on Anthropic's
-    servers: all of the agent's computation stays in the sandbox, where it is logged and
-    limited.  Inspect's documented `type` option for this is not read by that version,
-    so its helper is wrapped instead (for this pinned version)."""
-    from inspect_ai.model._providers import anthropic as provider
-
-    if getattr(provider, "_proofbench_basic_search", False):
-        return
-    original = provider._web_search_tool_params
-    provider._web_search_tool_params = lambda options, filtering: original(options, False)
-    provider._proofbench_basic_search = True
+# Anthropic's basic search and fetch tools (web_search_20250305, web_fetch_20250910), chosen
+# through Inspect's `type` option: without it Inspect sends the versions with dynamic
+# filtering for current Claude models, which run code on Anthropic's servers; with the basic
+# ones all of the agent's computation stays in the sandbox, where it is logged and limited.
+# (Inspect 0.3.276 did not read the option, so its helper was wrapped instead.)
+ANTHROPIC_BASIC_SEARCH = {"anthropic": {"type": "web_search_20250305"}}

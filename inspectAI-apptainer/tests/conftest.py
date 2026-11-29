@@ -21,6 +21,9 @@ IMAGE = os.environ.get(
 XFAIL = {
     # No user switching: exec(user="root") raises SandboxUserUnsupportedError.
     "test_exec_as_user": "apptainer runs every command as the invoking user",
+    # Inspect 0.3.292: the same for files (they need root to create a test account).
+    "test_read_file_as_user": "apptainer reads every file as the invoking user",
+    "test_write_file_as_user": "apptainer writes every file as the invoking user",
 }
 
 

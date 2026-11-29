@@ -4,14 +4,15 @@ version = "0.1.0"
 description = "Inspect AI harness for ProofBench: uniform agentic evaluation with Lean-only grading"
 requires-python = ">=3.11"
 dependencies = [
-    "inspect-ai==0.3.276",
+    # Pinned so that the runs of one campaign share one harness; the runs of LPBench version 1
+    # (tag official-v1.2) used inspect-ai 0.3.276.
+    "inspect-ai==0.3.292",
     "mcp>=1.0",
-    "anthropic>=0.60,<2",  # 2.x turned MessageParam into a Union, which inspect-ai 0.3.276 cannot build
+    "anthropic>=0.60",
     "openai>=1.90",
     "google-genai>=1.0",
     "xai-sdk>=1.0",
-    "inspect_swe==0.2.72",  # agent=claude_code; 0.3.x needs inspect-ai >= 0.3.289
-    "agent-client-protocol>=0.12,<1",  # inspect-ai 0.3.276 imports acp.helpers, which 1.x removed
+    "inspect_swe==0.3.3",  # agent=claude_code
 ]
 
 [project.optional-dependencies]

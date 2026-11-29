@@ -1,15 +1,19 @@
 """Smoke test of agent=claude_code without any API: a scripted mock model drives the real Claude
 Code CLI in the real Apptainer sandbox, graded by the real verifier.
 
-Session 1: Claude Code runs a shell command that changes the problem file, then finishes with
-"done"; the check finds no proof.  Session 2 resumes the same Claude Code conversation (its
-first model call must contain session 1's tool call and result) and raises an objection, which
-ends the attempt.  Checks: the CLI is installed and its model calls reach Inspect, its Bash tool
+Session 1: Claude Code runs a shell command that changes the problem file and compiles it in
+the sandbox, then finishes with "done"; the check finds no proof.  Session 2 resumes the same
+Claude Code conversation (its first model call must contain session 1's tool call and result)
+and finishes with "FALSE: ...": an objection, which ends the attempt, for a problem without a
+negation file; for an open problem only a submitted text (the last of two sessions).  Checks: the CLI is installed and its model calls reach Inspect, its Bash tool
 runs in the sandbox, the Lean MCP server starts and the web tools are off, the session records, the resumed conversation, the objection, the snapshot
 of the changed file, and the verdict (unsolved).  A few minutes the first time (the CLI is
 downloaded on the host and cached); no Zenodo archive (run.sh is not used).
 
-usage: .venv/bin/python tests/claude_code_mock_run.py [SIF] [PID]   (default proofbench-sandbox.sif P005)"""
+usage: [STATEMENTS=DIR] .venv/bin/python tests/claude_code_mock_run.py [SIF] [PID]
+       (default proofbench-sandbox.sif P005; e.g. STATEMENTS=../../2_lean-benchmarks/open-bench
+       with openbench-P063-sandbox.sif P063)"""
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -25,7 +29,8 @@ sif = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else str(ROOT / "pro
 pid = sys.argv[2] if len(sys.argv) > 2 else "P005"
 M = "mockllm/model"
 MARK = "-- claude code was here"
-seen: dict[str, list] = {"session2_input": [], "side_calls": [], "tools": []}
+STATEMENTS = os.environ.get("STATEMENTS", "proofbench")
+seen: dict[str, list] = {"session2_input": [], "side_calls": [], "tools": [], "compile": []}
 
 
 def mock(input, tools, tool_choice, config) -> ModelOutput:
@@ -36,20 +41,21 @@ def mock(input, tools, tool_choice, config) -> ModelOutput:
         return ModelOutput.from_content(model=M, content="ok")
     seen["tools"] = sorted(names)
     if isinstance(last, ChatMessageTool):
+        seen["compile"].append(last.text)
         return ModelOutput.from_content(model=M, content="done")
     text = last.text if isinstance(last, ChatMessageUser) else ""
     if "This is session 2" in text:
         seen["session2_input"] = list(input)
         return ModelOutput.from_content(model=M, content="FALSE: mock objection")
     return ModelOutput.for_tool_call(model=M, tool_name="Bash", tool_arguments={
-        "command": f"echo '{MARK}' >> /opt/proofbench/Submission/{pid}.lean && ls /opt/proofbench/Submission"
-                   "  # https://github.com/example/mock",
+        "command": f"echo '{MARK}' >> /opt/proofbench/Submission/{pid}.lean && cd /opt/proofbench"
+                   f" && lake build Submission.{pid} 2>&1 | tail -4  # https://github.com/example/mock",
         "description": "mark the problem file"})
 
 
 with tempfile.TemporaryDirectory() as logdir:
-    task = proofbench(ids=pid, sandbox="apptainer", sif=sif, network=False, sessions=3,
-                      session_working_time=900, agent="claude_code")
+    task = proofbench(ids=pid, sandbox="apptainer", sif=sif, network=False, sessions=2,
+                      session_working_time=900, agent="claude_code", statements=STATEMENTS)
     log = inspect_eval(task, model=get_model(M, custom_outputs=mock), log_dir=logdir, display="none")[0]
     log = read_eval_log(log.location)  # the samples, read before the folder is removed
 
@@ -72,7 +78,10 @@ if len(records) == 2:
     check("session 1 finished with 'done'", records[0].get("ended_by") == "finished" and records[0].get("submitted") == "done",
           str(records[0]))
     check("session 1 not passed", records[0].get("passed") is False, str(records[0]))
-    check("session 2 is an objection", records[1].get("objection") is True, str(records[1]))
+    open_problem = bool(sample.metadata.get("disprove"))
+    check("session 2: an objection, or for an open problem a submitted text",
+          records[1].get("objection") is (not open_problem) and records[1].get("submitted", "").startswith("FALSE"),
+          str(records[1]))
     check("records name the agent", all(r.get("agent") == "claude_code" for r in records))
 resumed = seen["session2_input"]
 check("session 2 resumed the conversation (its first call contains session 1's tool result)",
@@ -83,6 +92,8 @@ check("snapshot holds the changed problem file",
 score = next(iter(sample.scores.values())) if sample.scores else None
 check("scored unsolved", score is not None and score.value == "I", str(score))
 tools = seen["tools"]
+check("the problem file compiles in the sandbox (with its sorry)",
+      any("Build completed successfully" in c and "error:" not in c for c in seen["compile"]), str(seen["compile"])[:600])
 check("the Lean MCP server's tools are offered", "mcp__lean__lean_diagnostic_messages" in tools, str(tools))
 check("offline: no web tools", not any(n in ("WebSearch", "WebFetch") or n.startswith("mcp__lean__lean_leansearch")
                                        for n in tools), str(tools))

@@ -105,6 +105,10 @@ async def test_root_as_user() -> None:
         assert result.success and result.stdout.strip() == str(os.geteuid()), result
         with pytest.raises(SandboxUserUnsupportedError):
             await env.exec(["id"], user="nobody")
+        await env.write_file("/tmp/root-as-user", "x", user="root")
+        assert await env.read_file("/tmp/root-as-user", user="root") == "x"
+        with pytest.raises(SandboxUserUnsupportedError):
+            await env.read_file("/tmp/root-as-user", user="nobody")
     finally:
         await ApptainerSandboxEnvironment.sample_cleanup("root-as-user", config, envs, False)
 

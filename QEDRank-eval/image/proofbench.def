@@ -38,7 +38,7 @@ From: ubuntu:24.04
     micromamba clean -y -a
     ln -s /opt/sage/bin/sage /usr/local/bin/sage; ln -s /opt/sage/bin/gap /usr/local/bin/gap
     python3 -m venv /opt/venv
-    pip install --no-cache-dir --timeout 120 --retries 10 lean-lsp-mcp==0.31.0 inspect-ai==0.3.276 inspect-tool-support \
+    pip install --no-cache-dir --timeout 120 --retries 10 lean-lsp-mcp==0.33.0 inspect-ai==0.3.292 inspect-tool-support \
         sympy networkx python-sat numpy scipy
     inspect-tool-support post-install --no-web-browser
     cd /opt/proofbench
