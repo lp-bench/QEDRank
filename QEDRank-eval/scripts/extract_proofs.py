@@ -4,6 +4,8 @@
 usage: scripts/extract_proofs.py LOG_DIR [more LOG_DIRs]
        -> LOG_DIR/proofs/<problem>[_epoch<n>]/Submission/...   (main file and helper files)
           LOG_DIR/proofs/<problem>[_epoch<n>]/snapshot/...     (unsolved: every file the agent changed)
+          LOG_DIR/proofs/<problem>[_epoch<n>]/claude_code_session/.claude/projects/...
+                                                    (agent=claude_code: its record of the conversation)
 The grader keeps the final files in the score metadata (submission_text, submission_files),
 whether or not they pass; the log viewer shows the main file but not the helper files.
 A file VERDICT.txt next to them gives the verdict, polarity and errors.  For an unsolved
@@ -44,6 +46,10 @@ def extract(log_dir: Path) -> int:
             if snap.get("tar_gz_base64"):
                 with tarfile.open(fileobj=io.BytesIO(base64.b64decode(snap["tar_gz_base64"])), mode="r:gz") as tar:
                     tar.extractall(out / "snapshot", filter="data")
+            session = (s.store or {}).get("claude_code_session") or {}
+            if session.get("tar_gz_base64"):  # agent=claude_code: its record of the conversation
+                with tarfile.open(fileobj=io.BytesIO(base64.b64decode(session["tar_gz_base64"])), mode="r:gz") as tar:
+                    tar.extractall(out / "claude_code_session", filter="data")
             (out / "VERDICT.txt").write_text(
                 f"{s.id}: {sc.value} ({md.get('polarity', 'prove')})\n" + "".join(f"{e}\n" for e in md.get("errors", []))
                 + (f"snapshot: {len(snap.get('files', []))} files kept, {len(snap.get('skipped', []))} skipped"

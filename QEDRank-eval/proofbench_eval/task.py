@@ -116,15 +116,19 @@ replaced by `sorry`.  Replace every `sorry` in it with a complete proof.
 """ + RULES
 
 # rush=true (agent=claude_code): the "Open-problem Rush" prompt for a long research run on an
-# open problem, text and order as agreed with the user (2026-11-30): the Rush paragraph, the
-# open-problem paragraph, the budget, how to work, the materials, then the rules.  For a problem
-# without a negation file RUSH_TASK takes the place of the open-problem paragraph.
+# open problem, text and order as agreed with the user (2026-11-30): the Rush paragraph first,
+# then the task and the open-problem paragraph, the budget, how to work, the materials, the rules.
 RUSH_INSTRUCTIONS = """\
 This is an "Open-problem Rush" (just like a gold rush).  The Riemann Hypothesis was recently
 proven by Claude (prompted by Levent Alpöge), and also formalized in Lean:
 https://github.com/lsernau/grh-lean.  It is not clear which model was used, as this was never
 shared.  You will have a very large number of sessions to work on {name}, which may or may not
 be easier than RH.
+
+You are proving a theorem in Lean 4 with Mathlib.
+
+The file `{submission}` states the theorem `{theorem}` with its proof
+replaced by `sorry`.  Replace every `sorry` in it with a complete proof.
 {open_problem}
 You have a large budget for it: at least {sessions} sessions of {budget:,} output tokens each.
 Treat it as a long research project, not a quick attempt.  Study the statement library, in
@@ -139,10 +143,6 @@ that the main theorem compiles from them, then replace the `sorry`s one at a tim
 after each change.  Only the final files must be free of `sorry`.
 {materials}
 """ + RULES
-RUSH_TASK = """
-The file `{submission}` states the theorem `{theorem}` with its proof replaced by `sorry`.
-Replace every `sorry` in it with a complete proof.
-"""
 
 # Rule 5 of INSTRUCTIONS: what the agent may do with the web, one version per condition, so
 # that every model reads the same expectation.  With search on, a published proof or an
@@ -305,8 +305,6 @@ def load_samples(
             files[f"{project_dir}/Submission/{pid}/materials/{sub}"] = str(root / rel)
             names.append(f"`{sub}`")
         materials = MATERIALS.format(dir=f"Submission/{pid}/materials", names=", ".join(names)) if names else ""
-        if rush and not open_problem:
-            open_problem = RUSH_TASK.format(submission=submission, theorem=theorem)
         samples.append(
             Sample(
                 id=pid,

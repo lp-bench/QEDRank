@@ -185,7 +185,8 @@ SNAPSHOT_ROOTS = ["/", "/tmp", "/var/tmp", "{project_dir}/Submission", "$HOME"]
 SNAPSHOT_PRUNE_PATHS = ["/proc", "/sys", "/dev", "/run", "/usr", "/opt/sage", "/opt/venv", "/opt/elan",
                         "/opt/micromamba", "/opt/verifier", "/var/tmp/.*",
                         "/var/tmp/sandbox-services"]  # the model bridge of agent=claude_code
-SNAPSHOT_PRUNE_NAMES = [".lake", ".cache", "__pycache__", ".sage", ".local", "_reference_*", "_check_*"]
+SNAPSHOT_PRUNE_NAMES = [".lake", ".cache", "__pycache__", ".sage", ".local", "_reference_*", "_check_*",
+                        ".claude"]  # agent=claude_code keeps its conversation record apart (claude_code.py)
 SNAPSHOT_BYTES = 10_000_000  # files beyond this total (smallest first, Submission/ first) are listed, not kept
 SNAPSHOT_TAR = "/tmp/.proofbench_snapshot.tar.gz"
 

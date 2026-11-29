@@ -18,6 +18,7 @@ in the store and the snapshot of an unsolved attempt are those of `handoff_sessi
 """
 
 import asyncio
+import base64
 import re
 from typing import Any
 
@@ -99,6 +100,30 @@ async def _installed_version() -> str | None:
         return None
     found = re.findall(r"^claude-(\d+\.\d+\.\d+\S*?)-linux", r.stdout, flags=re.M)
     return found[0] if found else None
+
+
+SESSION_TAR = "/tmp/.claude_code_session.tar.gz"
+
+
+async def _session_record() -> dict[str, Any]:
+    """Claude Code's own record of the conversation ($HOME/.claude/projects/: the session's
+    .jsonl and its subagents') as a gzipped tar in base64, with the paths relative to $HOME:
+    what a later run needs to resume the conversation (`claude --resume`).  Kept in the store
+    of every attempt; scripts/extract_proofs.py unpacks it."""
+    find = ('cd "$HOME" && find .claude/projects -type f 2>/dev/null > /tmp/.claude_code_files'
+            f' && test -s /tmp/.claude_code_files && tar czf {SESSION_TAR} -T /tmp/.claude_code_files'
+            ' && echo "$HOME" && cat /tmp/.claude_code_files')
+    try:
+        r = await sandbox().exec(["bash", "-c", find], timeout=600)
+        if not r.success:
+            return {"error": (r.stderr or "no session files")[:200]}
+        home, *files = r.stdout.splitlines()
+        data = await sandbox().read_file(SESSION_TAR, text=False)
+        await sandbox().exec(["rm", "-f", SESSION_TAR, "/tmp/.claude_code_files"])
+        return {"home": home, "files": files, "bytes": len(data),
+                "tar_gz_base64": base64.b64encode(data).decode("ascii")}
+    except Exception as ex:
+        return {"error": f"{type(ex).__name__}: {str(ex)[:200]}"}
 
 
 def _final_text(agent_state: AgentState) -> str:
@@ -257,6 +282,7 @@ def claude_code_sessions(
             k += 1
         if not any(r.get("passed") for r in records):
             state.store.set("snapshot", await _snapshot(since, md["project_dir"]))
+        state.store.set("claude_code_session", await _session_record())
         state.messages = messages
         return state
 

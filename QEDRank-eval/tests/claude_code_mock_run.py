@@ -124,6 +124,10 @@ calls = analyze.tool_calls(sample)
 check("scripts/analyze.py finds the Bash call and its GitHub address",
       any(f == "Bash" for f, _ in calls) and analyze.web_use(sample) == (0, 1, 1),
       f"{[f for f, _ in calls]}, web_use {analyze.web_use(sample)}")
+session = (sample.store or {}).get("claude_code_session") or {}
+check("Claude Code's record of the conversation is kept (for continuing the attempt)",
+      bool(session.get("tar_gz_base64")) and any(f.endswith(".jsonl") for f in session.get("files", [])),
+      str({k: v for k, v in session.items() if k != "tar_gz_base64"})[:400])
 check("task metadata names the agent", log.eval.task_args.get("agent") == "claude_code" or
       (log.eval.metadata or {}).get("agent") == "claude_code")
 print(f"side calls answered: {len(seen['side_calls'])}")
