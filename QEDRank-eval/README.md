@@ -202,6 +202,7 @@ scripts/setup.sh python && . .venv/Scripts/activate   # Windows keeps the enviro
 | `ZENODO`                | `on`          | archive the run; `off` by default for other `STATEMENTS` |
 | `CLAUDE_CODE_VERSION`   | `stable`      | Claude Code release: `stable`, `latest`, `2.1.326` ... |
 | `RUSH`                  | `off`         | `on`: the "Open-problem Rush" prompt for a long research run (Claude Code only) |
+| `CONTINUE_FROM`         | empty         | run folder of an earlier run: its unsolved attempts get `SESSIONS` more sessions (Claude Code only) |
 | `COMPARATOR`            | `on`          | second grading layer                            |
 | `SESSIONS`              | `4`           | sessions per problem                            |
 | `SESSION_OUTPUT_TOKENS` | `120000`      | output-token budget per session                 |
@@ -249,6 +250,16 @@ for a problem, such as the manuscript its statement library formalises, goes int
 are copied into the sandbox at `Submission/Pxxx/materials/` and named in the prompt; they are
 never graded.
 
+A finished run can be continued: `CONTINUE_FROM=logs/<run> IDS=... SESSIONS=<n> scripts/run.sh`
+(same `AGENT=claude_code` and the other settings as before) gives every unsolved attempt of that
+run `n` more sessions. Each attempt keeps a snapshot of the files the agent changed and Claude
+Code's own record of the conversation in its log; the new run puts both back into a fresh
+sandbox and resumes the same conversation (`claude --resume` with the earlier session id), the
+session numbering goes on, and the earlier Claude Code release is used unless
+`CLAUDE_CODE_VERSION` names one. Files beyond the snapshot's 10 MB budget (smallest and
+`Submission/` first) are not restored; the new run records what it restored as
+`continued_from`. Run folders of continued runs end in `_continued`.
+
 ## Repository layout
 
 ```
@@ -277,6 +288,7 @@ tests/test_targets.py        proof or disproof: which file is graded and reporte
 tests/mock_run.py            a whole two-session run with a scripted mock model, no API: notes, snapshot (Apptainer, 1 min)
 tests/claude_code_mock_run.py the same with AGENT=claude_code: the real CLI driven by a mock model, resume, objection (1 min)
 tests/claude_code_limit_run.py AGENT=claude_code: a session ended by its token budget, and the next one resumes (1 min)
+tests/claude_code_continue_run.py CONTINUE_FROM: a second run continues the attempt of a first, files and conversation (2 min)
 tests/comparator_smoke.py    grading on a new image without a reference solution: a synthetic challenge through Comparator (1 min)
 tests/provider_errors_run.py the same with a rate limit and a used-up daily limit: NOANSWER, not INCORRECT
 tests/zenodo_publish_guard.py the uploader with concurrent runs: another run's draft is waited for, a lock serializes uploads (fake API, seconds)

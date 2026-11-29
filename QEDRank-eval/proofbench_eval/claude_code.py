@@ -20,7 +20,10 @@ in the store and the snapshot of an unsolved attempt are those of `handoff_sessi
 import asyncio
 import base64
 import re
+import uuid
+from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from inspect_ai.agent import AgentState, run
 from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageUser
@@ -126,6 +129,63 @@ async def _session_record() -> dict[str, Any]:
         return {"error": f"{type(ex).__name__}: {str(ex)[:200]}"}
 
 
+class _no_patch:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def previous_attempt(log: str, sample_id: Any) -> dict[str, Any]:
+    """What `continue_from` needs of an earlier attempt: its session records, file snapshot,
+    Claude Code's record of the conversation and Claude Code release, read from the run folder
+    (or .eval file) `log`.  Only an unsolved attempt of agent=claude_code can be continued."""
+    from inspect_ai.log import list_eval_logs, read_eval_log_sample
+
+    path = Path(log)
+    files = [path] if path.is_file() else [Path(i.name.removeprefix("file://")) for i in list_eval_logs(str(path))]
+    for f in files:
+        try:
+            sample = read_eval_log_sample(str(f), id=sample_id)
+        except Exception:
+            continue
+        store = sample.store or {}
+        records = store.get("sessions", [])
+        if not records or any(r.get("agent") != "claude_code" for r in records):
+            raise ValueError(f"{f}: {sample_id} was not an attempt of agent=claude_code")
+        if any(r.get("passed") for r in records):
+            raise ValueError(f"{f}: {sample_id} is already solved")
+        session = store.get("claude_code_session") or {}
+        if not session.get("tar_gz_base64"):
+            raise ValueError(f"{f}: {sample_id} has no record of Claude Code's conversation (harness before 12fb064)")
+        main = [x for x in session["files"] if re.fullmatch(r"\.claude/projects/[^/]+/[0-9a-f-]{36}\.jsonl", x)]
+        if len(main) != 1:
+            raise ValueError(f"{f}: {sample_id}: expected one conversation, found {main}")
+        return {"log": str(f), "records": records, "snapshot": store.get("snapshot") or {}, "session": session,
+                "session_id": Path(main[0]).stem, "claude_code_version": store.get("claude_code_version")}
+    raise ValueError(f"{log}: no attempt of {sample_id}")
+
+
+async def _restore(prev: dict[str, Any]) -> dict[str, Any]:
+    """Put the files of the earlier attempt back (paths relative to /, touched so that the next
+    snapshot keeps them) and Claude Code's record of the conversation into $HOME."""
+    report: dict[str, Any] = {"log": prev["log"], "sessions": len(prev["records"])}
+    for name, tarball, target in [("files", prev["snapshot"].get("tar_gz_base64"), "/"),
+                                  ("conversation", prev["session"]["tar_gz_base64"], '"$HOME"')]:
+        if not tarball:
+            report[name] = "none"
+            continue
+        await sandbox().write_file("/tmp/.restore.tar.gz", base64.b64decode(tarball))
+        r = await sandbox().exec(["bash", "-c", f"tar -xzmf /tmp/.restore.tar.gz -C {target} 2>&1 | tail -3;"
+                                                " tar -tzf /tmp/.restore.tar.gz | wc -l; rm -f /tmp/.restore.tar.gz"])
+        report[name] = r.stdout.strip()[-300:]
+    skipped = prev["snapshot"].get("skipped") or []
+    if skipped:
+        report["files_not_kept"] = len(skipped)  # over the snapshot's size budget in the earlier run
+    return report
+
+
 def _final_text(agent_state: AgentState) -> str:
     """The text of the agent's final message."""
     text = agent_state.output.completion if agent_state.output else ""
@@ -149,6 +209,7 @@ def claude_code_sessions(
     project_dir: str = "/opt/proofbench",
     version: str = "stable",
     rush: bool = False,
+    continue_from: str | None = None,
     provider_retries: int = 2,
     provider_backoff: float = 30.0,
 ) -> Solver:
@@ -173,23 +234,41 @@ def claude_code_sessions(
         md = state.metadata
         both = len(targets(md)) > 1
         which = "either file" if both else "the file"
-        # One agent per problem: its session id is fixed, so that later sessions resume the
-        # conversation of the earlier ones.
-        agent = claude_code(
-            system_prompt=SYSTEM,
-            mcp_servers=mcp_servers or None,
-            disallowed_tools=disallowed or None,
-            cwd=md["project_dir"],
-            env=env,
-            version=version,
-        )
         records: list[dict[str, Any]] = []
         messages: list[ChatMessage] = []
         worked = False  # whether Claude Code has a conversation to resume
         k, failures = 1, 0
         last: dict[str, Any] = {}
         since = await _sandbox_time()
-        while k <= sessions:
+        # continue_from: `sessions` more sessions of an earlier, unsolved attempt.  Its files and
+        # Claude Code's record of the conversation are put back, the session records carry on, and
+        # the agent gets the earlier session id, so that its first call is `claude --resume`.
+        prev = await asyncio.to_thread(previous_attempt, continue_from, state.sample_id) if continue_from else None
+        cc_version = version
+        if prev:
+            state.store.set("continued_from", await _restore(prev))
+            records = list(prev["records"])
+            last = next(r for r in reversed(records) if r.get("counted", True))
+            k = 1 + sum(1 for r in records if r.get("counted", True))
+            worked = True
+            messages = [ChatMessageUser(content="(the conversation of the earlier run)"),
+                        ChatMessageAssistant(content="(session ended)")]
+            if version == "stable" and prev.get("claude_code_version"):
+                cc_version = prev["claude_code_version"]  # the release that wrote the record
+        first_k = k
+        # One agent per problem: its session id is fixed, so that later sessions resume the
+        # conversation of the earlier ones.  inspect_swe draws the id with uuid4 when the agent is
+        # built and has no option for it, so a continuation sets the earlier id that way.
+        with mock.patch("uuid.uuid4", return_value=uuid.UUID(prev["session_id"])) if prev else _no_patch():
+            agent = claude_code(
+                system_prompt=SYSTEM,
+                mcp_servers=mcp_servers or None,
+                disallowed_tools=disallowed or None,
+                cwd=md["project_dir"],
+                env=env,
+                version=cc_version,
+            )
+        while k < first_k + sessions:
             blocks = []
             for t in targets(md):
                 files = await collect_submission(sandbox(), t)

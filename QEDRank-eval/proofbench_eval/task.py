@@ -46,6 +46,10 @@ Task parameters (pass with `-T name=value`):
   rush        agent=claude_code only: the "Open-problem Rush" prompt for a long research run on
               an open problem (claude_code.FIRST_RUSH): it states the number of sessions and
               their budget and asks the agent not to stop early (default False)
+  continue_from  agent=claude_code only: a run folder (or .eval file) of an earlier run; every
+              problem continues its unsolved attempt there for `sessions` more sessions: the
+              files and Claude Code's conversation are restored, and the session numbering
+              goes on (claude_code.previous_attempt)
 A problem folder with a `materials/` folder (committed files) gets it copied into the sandbox
 at `Submission/Pxxx/materials/` and named in the prompt (MATERIALS); it is never graded.
 """
@@ -369,11 +373,18 @@ def proofbench(
     agent: str = "inspect",
     claude_code_version: str = "stable",
     rush: bool = False,
+    continue_from: str | None = None,
 ) -> Task:
     if agent not in ("inspect", "claude_code"):
         raise ValueError(f"unknown agent {agent!r}; use inspect or claude_code")
     if rush and agent != "claude_code":
         raise ValueError("rush=true is a prompt of agent=claude_code")
+    if continue_from:
+        if agent != "claude_code":
+            raise ValueError("continue_from continues an attempt of agent=claude_code")
+        continue_from = str(Path(continue_from).resolve())  # Inspect runs tasks from the task file's directory
+        if not Path(continue_from).exists():
+            raise ValueError(f"continue_from: {continue_from} does not exist")
     # The Lean server gets only this environment (nothing is inherited from the image), so it
     # needs the image's PATH and ELAN_HOME to find lake.
     lean_env = {"LEAN_PROJECT_PATH": project_dir, "PATH": IMAGE_PATH, "ELAN_HOME": "/opt/elan",
@@ -440,6 +451,7 @@ def proofbench(
             project_dir=project_dir,
             version=claude_code_version,
             rush=rush,
+            continue_from=continue_from,
             provider_retries=provider_retries,
             provider_backoff=provider_backoff,
         )
@@ -480,5 +492,6 @@ def proofbench(
             "agent": agent,
             "claude_code_version": claude_code_version if agent == "claude_code" else None,
             "rush": rush,
+            "continue_from": continue_from,
         },
     )

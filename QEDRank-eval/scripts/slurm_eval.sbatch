@@ -32,5 +32,5 @@ fi
 export SANDBOX=apptainer
 export SIF=${SIF:-$PWD/proofbench-sandbox.sif}
 export MAX_SAMPLES=${MAX_SAMPLES:-$(( ${SLURM_CPUS_PER_TASK:-8} / 4 ))}   # 4 cores per problem in progress
-export RUN_ID=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$(echo "${MODEL:?}" | tr '/:' '__')_search-${SEARCH:-false}$([ "${AGENT:-inspect}" = inspect ] || echo "_$AGENT")_slurm${SLURM_JOB_ID:-}}
+export RUN_ID=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$(echo "${MODEL:?}" | tr '/:' '__')_search-${SEARCH:-false}$([ "${AGENT:-inspect}" = inspect ] || echo "_$AGENT")${CONTINUE_FROM:+_continued}_slurm${SLURM_JOB_ID:-}}
 exec scripts/run.sh
