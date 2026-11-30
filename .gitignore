@@ -8,3 +8,7 @@
 Thumbs.db
 .vscode/
 .idea/
+
+# Roadmaps are private working lists, kept out of the repository (2026-11-30)
+ROADMAP.md
+roadmap_active.md
