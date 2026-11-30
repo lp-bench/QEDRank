@@ -33,4 +33,29 @@ export SANDBOX=apptainer
 export SIF=${SIF:-$PWD/proofbench-sandbox.sif}
 export MAX_SAMPLES=${MAX_SAMPLES:-$(( ${SLURM_CPUS_PER_TASK:-8} / 4 ))}   # 4 cores per problem in progress
 export RUN_ID=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$(echo "${MODEL:?}" | tr '/:' '__')_search-${SEARCH:-false}$([ "${AGENT:-inspect}" = inspect ] || echo "_$AGENT")${CONTINUE_FROM:+_continued}_slurm${SLURM_JOB_ID:-}}
-exec scripts/run.sh
+# Slurm labels a job OUT_OF_MEMORY when the kernel killed any of its processes for memory, also
+# when that was only an agent's own computation inside a sandbox and the run itself finished
+# (v2): the last line says which.  The count comes from the job's memory cgroup (v2 or v1).
+oom_kills() {
+  local p
+  p=$(awk -F: '$1 == "0" {print $3}' /proc/self/cgroup 2>/dev/null)
+  if [ -n "$p" ] && [ -r "/sys/fs/cgroup$p/memory.events" ]; then
+    awk '$1 == "oom_kill" {print $2}' "/sys/fs/cgroup$p/memory.events"
+    return
+  fi
+  p=$(awk -F: '$2 ~ /(^|,)memory(,|$)/ {print $3}' /proc/self/cgroup 2>/dev/null)
+  if [ -n "$p" ] && [ -r "/sys/fs/cgroup/memory$p/memory.oom_control" ]; then
+    awk '$1 == "oom_kill" {print $2}' "/sys/fs/cgroup/memory$p/memory.oom_control"
+  fi
+}
+status=0
+scripts/run.sh || status=$?
+kills=$(oom_kills || true)
+if [ "${kills:-0}" -gt 0 ] 2>/dev/null; then
+  if [ "$status" = 0 ]; then
+    echo "== note: the kernel killed $kills process(es) for memory during the run (agents' own computations in the sandboxes); Slurm will show the job as OUT_OF_MEMORY although the run finished, with every verdict in results.csv"
+  else
+    echo "== note: the kernel killed $kills process(es) for memory, and the run stopped with exit status $status"
+  fi
+fi
+exit "$status"

@@ -4,7 +4,7 @@ this test (permitted axioms propext and Quot.sound), in the real Apptainer sandb
 the grader rejects it for its axioms, and nothing else.  About two minutes; needs the
 private repository for the solution.  Comparator's own check of the permitted axioms is
 covered by tests/test_targets.py (configuration) and was verified by hand on 2026-10-29.
-usage: .venv/bin/python tests/constructive_run.py [PROOFBENCH_HIDDEN]   (default ../../proofbench-hidden)"""
+usage: .venv/bin/python tests/constructive_run.py [PROOFBENCH_HIDDEN]   (default ../../2_lean-benchmarks/lp-bench-hidden)"""
 import base64
 import subprocess
 import sys
@@ -18,7 +18,7 @@ from inspect_ai.log import read_eval_log  # noqa: E402
 from inspect_ai.model import ModelOutput, get_model  # noqa: E402
 from proofbench_eval.task import proofbench  # noqa: E402
 
-hidden = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "../../proofbench-hidden").resolve()
+hidden = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "../../2_lean-benchmarks/lp-bench-hidden").resolve()
 M = "mockllm/model"
 with tempfile.TemporaryDirectory() as tmp:
     sub = Path(tmp) / "P011.lean"

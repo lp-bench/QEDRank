@@ -142,6 +142,24 @@ async def check_submission(
     return {**report, **extra}
 
 
+# Comparator failures caused by its own environment, not by the proof (v2): lake could not
+# write its artifact cache inside Comparator's Landlock sandbox (the Matroid defect of
+# 2026-11-02, notes/grading_environment_2026-11-02.md), or a grading tool is missing.  Such
+# an attempt gets no verdict (NOANSWER, status N) instead of a rejection.
+COMPARATOR_SETUP_FAILURE = re.compile(
+    r"failed to cache artifact|read-only file system|"
+    r"/opt/verifier/bin/(comparator|landrun|lean4export): (not found|no such file)",
+    re.IGNORECASE,
+)
+
+
+def setup_failure(comparator: dict[str, Any] | None) -> bool:
+    """True when Comparator rejected for a reason of its own environment (see above)."""
+    if not comparator or comparator.get("ok"):
+        return False
+    return bool(COMPARATOR_SETUP_FAILURE.search(f"{comparator.get('stderr', '')}\n{comparator.get('stdout', '')}"))
+
+
 async def run_comparator(sb: SandboxEnvironment, md: dict[str, Any], sample_id: Any) -> dict[str, Any]:
     """Layer 2 for one target: Comparator on the trusted statement module vs. the
     submission module (`Pxxx` or `Pxxx_DISPROVE`)."""
@@ -236,8 +254,10 @@ def lean_check():
             "sessions_used": sum(1 for r in sessions if r.get("counted", True)),
             "provider_failures": sum(1 for r in sessions if not r.get("counted", True)),
             "provider_abort": abort,
-            "infrastructure_error": bool(abort and not main["ok"]),
+            # a proof that passed layer 1 and that Comparator could not judge (see setup_failure)
+            "comparator_setup_failure": not main["ok"] and any(setup_failure(g["comparator"]) for g in graded),
         }
+        metadata["infrastructure_error"] = bool(abort and not main["ok"]) or metadata["comparator_setup_failure"]
         if md.get("disprove"):
             other = next((g for g in graded if g is not main), None)
             metadata["other"] = None if other is None else {
@@ -246,9 +266,15 @@ def lean_check():
                 "comparator": other["comparator"] if use_comparator else "off",
             }
         if metadata["infrastructure_error"]:
-            # The provider, not the model, ended an unsolved chain: no verdict on the model
-            # (NOANSWER; results.csv status N, left out of the rates; rerun the problem).
-            reason = "the account's budget or the search credits were used up" if abort == "quota" else "the provider or the sandbox kept failing"
+            # The provider or the grading environment, not the model, decided an unsolved attempt:
+            # no verdict on the model (NOANSWER; results.csv status N, left out of the rates;
+            # re-grade the attempt with scripts/comparator_offline.py, or rerun the problem).
+            if metadata["comparator_setup_failure"]:
+                reason = "Comparator could not run in its own environment (not a rejection of the proof)"
+            elif abort == "quota":
+                reason = "the account's budget or the search credits were used up"
+            else:
+                reason = "the provider or the sandbox kept failing"
             explanation = f"infrastructure: {reason} after {metadata['sessions_used']} session(s) | {explanation}"
         return Score(
             value=CORRECT if main["ok"] else NOANSWER if metadata["infrastructure_error"] else INCORRECT,

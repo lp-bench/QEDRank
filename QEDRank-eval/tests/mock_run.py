@@ -1,8 +1,9 @@
 """Smoke test of a whole run without any API: a scripted mock model works on an open
 problem for two sessions in the real Apptainer sandbox, graded by the real verifier.
 Checks: both files reach the sandbox and the prompt, the handoff note is requested with
-the session's own tools and reaches the next session, the last session writes a note
-too, the unsolved attempt leaves a snapshot of the files the agent changed, and the
+the session's own tools and reaches the next session together with the result of the
+check, the last session writes a note too, a command killed with signal 9 gets the note on
+memory, the prompt states the attempt's cores and memory, the unsolved attempt leaves a snapshot of the files the agent changed, and the
 edited disproof is the reported polarity.  About a minute; no Zenodo archive (run.sh is
 not used).
 usage: .venv/bin/python tests/mock_run.py [SIF] [PID]   (default proofbench-sandbox.sif P006, an open problem)"""
@@ -29,14 +30,16 @@ M = "mockllm/model"
 outputs = [
     ModelOutput.for_tool_call(model=M, tool_name="bash", tool_arguments={
         "command": f"echo '-- an attempt' >> /opt/proofbench/Submission/{pid}_DISPROVE.lean && ls /opt/proofbench/Submission"
-                   " && echo 'scratch' > /tmp/scratch.py && mkdir -p ~/.cache && echo junk > ~/.cache/junk"}),
+                   " && echo 'scratch' > /tmp/scratch.py && mkdir -p ~/.cache && echo junk > ~/.cache/junk"
+                   " && sh -c 'kill -9 $$'"}),
     ModelOutput.for_tool_call(model=M, tool_name="submit", tool_arguments={"answer": "done"}),
     ModelOutput.from_content(model=M, content="PROVED:\n- nothing (mock note)"),
     ModelOutput.for_tool_call(model=M, tool_name="submit", tool_arguments={"answer": "done"}),
     ModelOutput.from_content(model=M, content="PROVED:\n- nothing (mock note 2)"),
 ]
 with tempfile.TemporaryDirectory() as logdir:
-    task = proofbench(ids=pid, sandbox="apptainer", sif=sif, network=False, sessions=2, session_working_time=900)
+    task = proofbench(ids=pid, sandbox="apptainer", sif=sif, network=False, sessions=2, session_working_time=900,
+                     cores=2, memory_gb=5)
     log = inspect_eval(task, model=get_model(M, custom_outputs=outputs), log_dir=logdir, display="none")[0]
     log = read_eval_log(log.location, resolve_attachments=True)
     extract(Path(logdir))
@@ -68,6 +71,10 @@ checks = {
     "extract_proofs unpacks the snapshot": unpacked == "scratch\n",
     "note request uses the session's tools": names(calls[2]) == names(calls[1]) and calls[2].tool_choice == calls[1].tool_choice,
     "session 2 starts from the note": "mock note" in prompt2,
+    "session 2 sees the check's result": "The check after session 1 did not accept the submission:\n- " in prompt2,
+    "the prompt states cores and memory": "This attempt may use about 2 CPU cores and 5 GB of memory" in prompt1,
+    "a command killed with signal 9 gets the note": "killed with signal 9 (SIGKILL)" in next(m.text for m in s.messages if m.role == "tool")
+                                                   and "about 5 GB" in next(m.text for m in s.messages if m.role == "tool"),
     "edited disproof reported": sc.metadata["polarity"] == "disprove" and sc.metadata["other"]["polarity"] == "prove",
     "graded in the verifier": sc.metadata["graded_in"] == "verifier",
 }

@@ -295,6 +295,7 @@ tests/zenodo_publish_guard.py the uploader with concurrent runs: another run's d
 tests/objection_run.py       a mock agent replies without a tool call (budget nudge), then submits FALSE:
 tests/constructive_run.py    a proof using Classical.choice, submitted to a problem declared constructive, is rejected
 tests/timeout_run.py         a tool call over its limit ends at once, runs once, and leaves no process behind
+tests/working_cap_run.py     the session's working-time cap ends a session in both agent modes; Comparator setup failures (3 min)
 ```
 
 ## Good to know
@@ -325,8 +326,19 @@ tests/timeout_run.py         a tool call over its limit ends at once, runs once,
   (`ZENODO_WAIT`, default 3 hours); see `notes/zenodo_uploads_2026-11-03.md`.
 - The per-session working-time cap (`SESSION_WORKING_TIME`) is not enforced by
   Inspect (0.3.276, and still 0.3.292) during a run (scoped working limits are checked only on
-  checkpoint restore); the effective per-session bound is the output-token
-  budget, plus the attempt time limit. See `notes/session_limits_2026-11-03.md`.
+  checkpoint restore). Up to tag official-v1.2 (the paper's runs) it was therefore never
+  applied, see `notes/session_limits_2026-11-03.md`; since v2 the harness checks it itself,
+  after every turn (agent=inspect) or before every model call of Claude Code, and a session
+  that passes it ends with `ended_by` "working". For long research sessions (`RUSH=on`) set
+  `SESSION_WORKING_TIME` high enough.
+- Since v2: the next session's prompt shows the rule check's verdict on the previous one; the
+  prompt states the cores and memory one attempt may use (`CORES`, `MEMORY_GB`, by default the
+  job's or machine's divided by `MAX_SAMPLES`); a shell or Python call killed with signal 9
+  gets a note that memory probably ran out (agent=inspect, `proofbench_eval/tools.py`); a
+  Comparator that could not run in its own environment (lake's artifact cache, a missing
+  grading tool) gives NOANSWER (status `N`), not a rejection; and the Slurm wrapper's last
+  line says when Slurm's OUT_OF_MEMORY only means that the kernel killed an agent's
+  computation while the run finished.
 - Reasoning-effort settings differ between vendors, and some models always
   think; record the effort per model and report it.
 - `scripts/check_statements.sh`, `scripts/verify_comparator.sh` and

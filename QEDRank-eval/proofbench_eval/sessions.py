@@ -105,6 +105,15 @@ Handoff note from session {prev}:
 {note}
 """
 
+# The result of the rule check after the previous session (v2): without it a later session
+# saw only the files, their Lean output and the note, so a model that broke a rule never
+# learned why its proof was rejected (P083, Fable without search, rejected four times for an
+# altered `open` line).
+CHECK = """
+The check after session {prev} did not accept the submission:
+{errors}
+"""
+
 HANDOFF_REQUEST = """\
 Your session has ended without a complete proof.  Write the handoff note for
 a later session directly; do not continue working on the proof.  A later
@@ -347,13 +356,23 @@ def handoff_sessions(
                 objection="" if both else OBJECTION,
                 files="".join(blocks),
             )
+            last = next((r for r in reversed(records) if r.get("counted", True)), None)
+            if last is not None and last.get("errors"):
+                prompt += CHECK.format(prev=last["session"], errors="\n".join(f"- {e}" for e in last["errors"]))
             if note is not None:
                 prompt += NOTE.format(prev=k - 1, note=note)
             out_limit = token_limit(output_tokens, type="output")
             all_limit = token_limit(total_tokens)
             work_limit = working_limit(working_seconds)
 
-            async def nudge(agent_state: AgentState, out_limit=out_limit) -> bool | str:
+            async def nudge(agent_state: AgentState, out_limit=out_limit, work_limit=work_limit) -> bool | str:
+                # Inspect checks a scoped working-time limit only when a sample is restored, not
+                # during a run (0.3.276 and 0.3.292), so the session's cap is checked here, after
+                # every turn (a reply and the tool calls it made); the error ends the session as
+                # the token limits do (ended_by "working").
+                exceeded = work_limit.check()
+                if exceeded is not None:
+                    raise exceeded
                 if agent_state.output.message.tool_calls:
                     return True  # Inspect adds no message after tool calls
                 left = max(0, output_tokens - int(out_limit.usage))

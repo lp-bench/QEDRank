@@ -25,7 +25,11 @@ Task parameters (pass with `-T name=value`):
   sessions    fresh sessions per problem, chained by handoff notes (default 4)
   session_output_tokens  output tokens per session, reasoning included (default 120000)
   session_tokens         safety cap: total tokens per session (default 40000000)
-  session_working_time   safety cap: working seconds per session (default 5400)
+  session_working_time   safety cap: working seconds per session (default 5400), checked after
+              every turn (since v2; Inspect itself does not enforce it during a run)
+  cores, memory_gb  what one attempt may use (the sandboxes of a run share the machine), stated
+              in the prompt; run.sh passes the job's cores and memory divided by the problems
+              run in parallel (default None: not stated)
   note_tokens  output tokens for writing a handoff note (default 32000)
   comparator  run Comparator as the second grading layer (default True)
   provider_retries  how often a session that ended in a provider error (rate limit, 5xx,
@@ -62,7 +66,7 @@ from pathlib import Path
 
 from inspect_ai import Task, task
 from inspect_ai.dataset import Sample
-from inspect_ai.tool import bash, mcp_server_sandbox, mcp_tools, python, text_editor
+from inspect_ai.tool import mcp_server_sandbox, mcp_tools, text_editor
 from inspect_ai.tool import web_search as builtin_web_search
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,6 +85,14 @@ from proofbench_eval.scorer import PERMITTED_AXIOMS, lean_check  # noqa: E402
 from proofbench_eval.search import ANTHROPIC_BASIC_SEARCH, web_search  # noqa: E402
 from proofbench_eval.claude_code import claude_code_sessions  # noqa: E402
 from proofbench_eval.sessions import handoff_sessions  # noqa: E402
+from proofbench_eval.tools import bash, python  # noqa: E402
+
+# What one attempt may use (v2): the sandboxes of a run share the job's cores and memory, and the
+# kernel kills a process that runs out of memory.
+RESOURCES = """\
+   This attempt may use about {cores} CPU cores and {memory_gb} GB of memory (other
+   attempts run beside it); a process that needs more memory is killed.
+"""
 
 # The rules, shared by the default prompt and the Rush prompt.
 RULES = """\
@@ -107,7 +119,7 @@ Rules, checked automatically after you submit:
    SageMath with GAP and nauty (`sage`, `gap`), and the SAT solver `cadical`.
    Each shell or Python call is stopped after {tool_limit}, together with
    everything it started; split longer computations into several calls.
-   The Lean language-server tools (goal state, diagnostics, search) are
+{resources}   The Lean language-server tools (goal state, diagnostics, search) are
    available when present; the file path for them is `{submission_rel}`.
 {web}"""
 
@@ -252,6 +264,7 @@ def load_samples(
     statements: str, ids: str | list[str], project_dir: str, comparator: bool = True,
     tool_timeout: int = 1800, search: bool = False, network: bool = False, agent: str = "inspect",
     rush: bool = False, sessions: int = 4, session_output_tokens: int = 120_000,
+    cores: int | None = None, memory_gb: int | None = None,
 ) -> list[Sample]:
     root = Path(statements)
     if not root.is_absolute():  # Inspect runs tasks from the task file's directory
@@ -331,6 +344,7 @@ def load_samples(
                     materials=materials,
                     axioms=axiom_list(axioms),
                     tool_limit=duration(tool_timeout),
+                    resources=RESOURCES.format(cores=cores, memory_gb=memory_gb) if cores and memory_gb else "",
                     constructive="" if "Classical.choice" in axioms else CONSTRUCTIVE,
                     web=((WEB_ON_CLAUDE_CODE if agent == "claude_code" else WEB_ON) if search
                          else WEB_NET if network else WEB_OFF).format(pid=pid),
@@ -378,6 +392,8 @@ def proofbench(
     session_working_time: int = 5400,
     note_tokens: int = 32_000,
     comparator: bool = True,
+    cores: int | None = None,
+    memory_gb: int | None = None,
     provider_retries: int = 2,
     provider_backoff: float = 30.0,
     agent: str = "inspect",
@@ -399,7 +415,9 @@ def proofbench(
     # needs the image's PATH and ELAN_HOME to find lake.
     lean_env = {"LEAN_PROJECT_PATH": project_dir, "PATH": IMAGE_PATH, "ELAN_HOME": "/opt/elan",
                 "HOME": "/root" if sandbox == "docker" else "/tmp"}
-    tools = [bash(timeout=tool_timeout), python(timeout=tool_timeout), text_editor(timeout=tool_timeout)]
+    # Inspect's bash and python, with a note when a command was killed with signal 9 (tools.py)
+    tools = [bash(timeout=tool_timeout, memory_gb=memory_gb), python(timeout=tool_timeout, memory_gb=memory_gb),
+             text_editor(timeout=tool_timeout)]
     if lean_mcp and agent == "inspect":
         server = mcp_server_sandbox(name="lean", command="lean-lsp-mcp", cwd=project_dir, env=lean_env)
         # Without network the web-backed search tools only return errors; the
@@ -484,7 +502,7 @@ def proofbench(
 
     return Task(
         dataset=load_samples(statements, ids, project_dir, comparator, tool_timeout, search, network, agent,
-                             rush, sessions, session_output_tokens),
+                             rush, sessions, session_output_tokens, cores, memory_gb),
         solver=solver,
         scorer=lean_check(),
         sandbox=sandbox_spec,

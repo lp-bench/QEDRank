@@ -260,6 +260,18 @@ def claude_code_sessions(
             if version == "stable" and prev.get("claude_code_version"):
                 cc_version = prev["claude_code_version"]  # the release that wrote the record
         first_k = k
+        # The session's working-time cap (v2): Inspect checks a scoped working_limit only when a
+        # sample is restored, so it is checked before every model call Claude Code makes through
+        # the bridge.  The bridge records the error, answers the call with an error and raises the
+        # limit once Claude Code has stopped, so the session ends as with the token limits.
+        current: dict[str, Any] = {"work": None}
+
+        async def working_cap(model, messages, tools, tool_choice, config):  # noqa: ANN001
+            exceeded = current["work"].check() if current["work"] is not None else None
+            if exceeded is not None:
+                raise exceeded
+            return None  # the call goes ahead unchanged
+
         # One agent per problem: its session id is fixed, so that later sessions resume the
         # conversation of the earlier ones.  inspect_swe draws the id with uuid4 when the agent is
         # built and has no option for it, so a continuation sets the earlier id that way.
@@ -271,6 +283,7 @@ def claude_code_sessions(
                 cwd=md["project_dir"],
                 env=env,
                 version=cc_version,
+                filter=working_cap,
             )
         while k < first_k + sessions:
             blocks = []
@@ -301,6 +314,7 @@ def claude_code_sessions(
             out_limit = token_limit(output_tokens, type="output")
             all_limit = token_limit(total_tokens)
             work_limit = working_limit(working_seconds)
+            current["work"] = work_limit
             kind, submitted, ended_by = None, None, "finished"
             try:
                 agent_state, exceeded = await run(

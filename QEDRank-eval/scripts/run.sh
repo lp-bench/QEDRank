@@ -38,6 +38,11 @@ MAX_RETRIES=${MAX_RETRIES:-8}             # retries of a failing request (waits 
 PROVIDER_RETRIES=${PROVIDER_RETRIES:-2}   # a session ended by a provider error is started again this often, uncounted
 PROVIDER_BACKOFF=${PROVIDER_BACKOFF:-30}  # seconds before such a retry, times the retry count
 MAX_SAMPLES=${MAX_SAMPLES:-4}             # problems in parallel (one model connection and one sandbox each)
+# What one attempt may use, stated in the prompt: the sandboxes share the job's (or machine's)
+# cores and memory; the memory comes from Slurm's --mem when given, else from the machine.
+CORES=${CORES:-$(( $(nproc) / MAX_SAMPLES > 0 ? $(nproc) / MAX_SAMPLES : 1 ))}
+MEM_MB=${SLURM_MEM_PER_NODE:-$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)}
+MEMORY_GB=${MEMORY_GB:-$(( MEM_MB / 1024 / MAX_SAMPLES > 0 ? MEM_MB / 1024 / MAX_SAMPLES : 1 ))}
 TAGS=${TAGS:-proofbench}                  # Inspect log tags, e.g. TAGS=proofbench,pilot
 # on | off | force: archive the run on Zenodo when it ends (on: only if complete); off by default for
 # statements other than the LPBench ones, which may hold unpublished material
@@ -106,6 +111,7 @@ python3 scripts/manifest.py "$LOG_DIR" model="$MODEL" effort="$EFFORT" search="$
   session_output_tokens="$SESSION_OUTPUT_TOKENS" session_tokens="$SESSION_TOKENS" \
   session_working_time="$SESSION_WORKING_TIME" tool_timeout="$TOOL_TIMEOUT" note_tokens="$NOTE_TOKENS" max_tokens="$MAX_TOKENS" \
   request_timeout="$REQUEST_TIMEOUT" attempt_timeout="$ATTEMPT_TIMEOUT" max_samples="$MAX_SAMPLES" time_limit="$TIME_LIMIT" ids="$IDS" sandbox="$SANDBOX" comparator="$COMPARATOR" \
+  cores="$CORES" memory_gb="$MEMORY_GB" \
   max_retries="$MAX_RETRIES" provider_retries="$PROVIDER_RETRIES" provider_backoff="$PROVIDER_BACKOFF" ${IMAGE:+image="$IMAGE"} \
   agent="$AGENT" $([ "$AGENT" = claude_code ] && echo "claude_code_version=$CLAUDE_CODE_VERSION rush=$RUSH") \
   statements="$STATEMENTS" ${CONTINUE_FROM:+continue_from="$CONTINUE_FROM"}
@@ -118,6 +124,7 @@ inspect eval proofbench_eval/task.py@proofbench \
   -T session_tokens="$SESSION_TOKENS" -T session_working_time="$SESSION_WORKING_TIME" -T tool_timeout="$TOOL_TIMEOUT" \
   -T note_tokens="$NOTE_TOKENS" -T comparator=$([ "$COMPARATOR" = on ] && echo true || echo false) \
   -T provider_retries="$PROVIDER_RETRIES" -T provider_backoff="$PROVIDER_BACKOFF" \
+  -T cores="$CORES" -T memory_gb="$MEMORY_GB" \
   -T agent="$AGENT" -T claude_code_version="$CLAUDE_CODE_VERSION" -T statements="$STATEMENTS" \
   -T rush=$([ "$RUSH" = on ] && echo true || echo false) ${CONTINUE_FROM:+-T continue_from="$(realpath "$CONTINUE_FROM")"} \
   --epochs "$EPOCHS" --max-tokens "$MAX_TOKENS" --timeout "$REQUEST_TIMEOUT" --attempt-timeout "$ATTEMPT_TIMEOUT" --time-limit "$TIME_LIMIT" \

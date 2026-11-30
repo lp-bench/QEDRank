@@ -7,14 +7,10 @@ When an item is done, delete it. When part of it is done, delete only that part.
 - When websearch is on, we must (?) allow the agent install Lean libraries and incorporate them in their proof. Checker must be adjusted accordingly because currently checker does not allow it. We should have this as a swtichable option. --libraries-on --libraries-off
 (Claude: a library's code runs at compile time inside the same containers as the agent's own code, so no new way to reach the host, but unaudited third-party code. Belongs to the search-on configuration: finding and using a library is a capability we measure; fair because every model gets the same switch.)
 
-## v2 of the harness, after the paper (changes evaluation code or agent behaviour; not during the campaign)
+## v2 of the harness (changes evaluation code or agent behaviour)
 - Memory accounting per sandbox: a sandbox's processes must not depend on the neighbours' memory use (the job's 160 GB is shared by 8 sandboxes; the kernel killed the model's own computations in a few attempts, grading untouched).
-- Working-time cap per session: Inspect (0.3.276, and still 0.3.292) does not enforce a scoped `working_limit` during a run (checked only on checkpoint restore); check it after each tool call in sessions.py, or drop the parameter. See notes/session_limits_2026-11-03.md.
-- Scorer: a Comparator failure caused by its own setup ("failed to cache artifact", read-only file system) should be "could not run" (status N), not a rejection. See notes/grading_environment_2026-11-02.md.
-- Slurm marks a job OUT_OF_MEMORY after any oom_kill even when the run finished and archived; the wrapper could say so in its last line.
-- Feed the layer-1 verdict back: a later session starts from the files, their Lean output and the handoff note, but not from the rule check's result; P083 (Fable, no search) was a correct proof rejected four times for an altered reference `open` line, and the model never learned why (it followed its own note "submit done"). Show the rejection reasons at the start of the next session.
-- Tell the model its limits (prompt change): an environment paragraph in the session prompt (cores, memory, tool timeout, network state), as commercial harnesses do in tool descriptions and system prompts.
-- Explain kills: a wrapper around tool commands that turns a memory kill (bare "Killed", exit 137) into a message such as "process killed: the sandbox's memory limit was reached", so the model adapts instead of retrying (P053 retried 18 times in the Opus run).
+- run.sh mounts the Lake cache itself (now only scripts/slurm_eval.sbatch does; a run started with run.sh alone has Comparator reject P002/P015). Vaibhav (2026-11-30).
+- Explain kills for agent=claude_code too (Claude Code's own Bash tool; agent=inspect done).
 
 ## Claude not needed after this line. ##
 
