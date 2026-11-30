@@ -113,6 +113,27 @@ async def test_root_as_user() -> None:
         await ApptainerSandboxEnvironment.sample_cleanup("root-as-user", config, envs, False)
 
 
+async def test_writable_home() -> None:
+    """With `writable_home`, the home keeps its path but lives in the sample's host scratch
+    directory, so it holds more than the 64 MiB in-memory home of `--containall`, and it is
+    discarded with the sample."""
+    import os
+    from pathlib import Path
+
+    IMAGE = os.environ.get("INSPECT_APPTAINER_TEST_IMAGE", str(Path(__file__).parent / "alpine.sif"))
+    config = ApptainerSandboxConfig(image=IMAGE, workdir="/tmp", writable_home=True)
+    envs = await ApptainerSandboxEnvironment.sample_init("writable-home", config, {})
+    env = envs["default"].as_type(ApptainerSandboxEnvironment)
+    try:
+        result = await env.exec(["sh", "-c", 'echo "$HOME"; dd if=/dev/zero of="$HOME/big" bs=1M count=100 2>&1'])
+        assert result.success, result
+        assert result.stdout.splitlines()[0] == str(Path.home()), result.stdout
+        assert (env._scratch / "home" / "big").stat().st_size == 100 * 2**20
+    finally:
+        await ApptainerSandboxEnvironment.sample_cleanup("writable-home", config, envs, False)
+    assert not (env._scratch / "home").exists()
+
+
 async def test_scratch_discarded_between_samples(sandbox_env: SandboxEnvironment) -> None:
     result = await sandbox_env.exec(["sh", "-c", "ls -A /tmp /var/tmp | grep -v ':' | grep -v '^$' | wc -l"])
     assert result.stdout.strip() == "0", f"scratch not fresh: {result.stdout!r}"

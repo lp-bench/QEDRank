@@ -57,7 +57,8 @@ def mock(input, tools, tool_choice, config) -> ModelOutput:
     seen["first_prompt"].append(next((m.text for m in input if isinstance(m, ChatMessageUser)), ""))
     return ModelOutput.for_tool_call(model=M, tool_name="Bash", tool_arguments={
         "command": f"echo '{MARK}' >> /opt/proofbench/Submission/{pid}.lean && cd /opt/proofbench"
-                   f" && lake build Submission.{pid} 2>&1 | tail -4 && ls Submission/{pid}/materials 2>/dev/null"
+                   f" && lake build Submission.{pid} 2>&1 | tail -4 && ls Submission/{pid}/materials 2>/dev/null;"
+                   " dd if=/dev/zero of=$HOME/big bs=1M count=100 2>/dev/null && echo home-holds-100MB; rm -f $HOME/big"
                    "  # https://github.com/example/mock",
         "description": "mark the problem file"})
 
@@ -103,13 +104,16 @@ check("scored unsolved", score is not None and score.value == "I", str(score))
 first = seen["first_prompt"][0] if seen["first_prompt"] else ""
 later = next((m.text for m in resumed if isinstance(m, ChatMessageUser) and "This is session 2" in m.text), "")
 check("the prompts are those of the mode (" + ("rush" if RUSH else "default") + ")",
-      ("Open-problem Rush" in first and "Continue the research" in later) if RUSH
+      ("Open-problem Rush" in first and "Continue the research" in later
+       and "Open-problem Rush" in later and "You have a large budget" in later) if RUSH
       else ("How a session ends" in first and "Finish as before" in later), first[-400:])
 if MATERIALS:
     check("the materials are named in the prompt and are in the sandbox",
           all(f"`{m}`" in first for m in MATERIALS) and all(m in "".join(seen["compile"]) for m in MATERIALS),
           f"{MATERIALS}; {str(seen['compile'])[:300]}")
 tools = seen["tools"]
+check("the home holds more than the 64 MiB in-memory home of --containall",
+      any("home-holds-100MB" in c for c in seen["compile"]), str(seen["compile"])[-300:])
 check("the problem file compiles in the sandbox (with its sorry)",
       any("Build completed successfully" in c and "error:" not in c for c in seen["compile"]), str(seen["compile"])[:600])
 check("the Lean MCP server's tools are offered", "mcp__lean__lean_diagnostic_messages" in tools, str(tools))

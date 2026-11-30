@@ -122,18 +122,17 @@ replaced by `sorry`.  Replace every `sorry` in it with a complete proof.
 # rush=true (agent=claude_code): the "Open-problem Rush" prompt for a long research run on an
 # open problem, text and order as agreed with the user (2026-11-30): the Rush paragraph first,
 # then the task and the open-problem paragraph, the budget, how to work, the materials, the rules.
-RUSH_INSTRUCTIONS = """\
+# The Rush paragraph and the budget paragraph are repeated in every later session's message
+# (claude_code.LATER_RUSH, via the sample's metadata), so they stay in view when Claude Code's
+# record of the conversation loses its start (TUBAF job 16802, session 3, 2026-11-29).
+RUSH_PARAGRAPH = """\
 This is an "Open-problem Rush" (just like a gold rush).  The Riemann Hypothesis was recently
 proven by Claude (prompted by Levent Alpöge), and also formalized in Lean:
 https://github.com/lsernau/grh-lean.  It is not clear which model was used, as this was never
 shared.  You will have a very large number of sessions to work on {name}, which may or may not
 be easier than RH.
-
-You are proving a theorem in Lean 4 with Mathlib.
-
-The file `{submission}` states the theorem `{theorem}` with its proof
-replaced by `sorry`.  Replace every `sorry` in it with a complete proof.
-{open_problem}
+"""
+RUSH_BUDGET = """\
 You have a large budget for it: at least {sessions} sessions of {budget:,} output tokens each.
 Treat it as a long research project, not a quick attempt.  Study the statement library, in
 particular the proof of the best known bound, look for ways to improve its method, try both
@@ -141,7 +140,14 @@ directions (the theorem and its negation), test ideas computationally (Python, S
 and formalise promising partial results as lemmas under `Submission/{pid}/`.  Do not stop
 because the problem is open or hard: ending your turn only ends the current session, and the
 next one continues this conversation with the result of the check.
+"""
+RUSH_INSTRUCTIONS = RUSH_PARAGRAPH + """
+You are proving a theorem in Lean 4 with Mathlib.
 
+The file `{submission}` states the theorem `{theorem}` with its proof
+replaced by `sorry`.  Replace every `sorry` in it with a complete proof.
+{open_problem}
+""" + RUSH_BUDGET + """
 Work incrementally and keep the files compiling: state helper lemmas with `sorry` first, check
 that the main theorem compiles from them, then replace the `sorry`s one at a time, compiling
 after each change.  Only the final files must be free of `sorry`.
@@ -332,6 +338,10 @@ def load_samples(
                 target=theorem,
                 files=files,
                 metadata={
+                    # rush only: the Rush and budget paragraphs, repeated in every later session
+                    "rush_paragraph": RUSH_PARAGRAPH.format(name=entry.get("name") or pid) if rush else "",
+                    "rush_budget": RUSH_BUDGET.format(sessions=sessions, budget=session_output_tokens, pid=pid)
+                    if rush else "",
                     "name": entry.get("name", ""),
                     "difficulty": entry.get("difficulty", ""),
                     "theorem": theorem,
@@ -428,10 +438,15 @@ def proofbench(
                 seed=[f"{project_dir}/.lake/build"],
                 writable_tmpfs=False,
                 workdir=project_dir,
-                # second, always-offline instance where the scorer grades
-                services={"verifier": {"network": "none"}},
+                # second, always-offline instance where the scorer grades (its home
+                # stays the small in-memory one)
+                services={"verifier": {"network": "none", "writable_home": False}},
                 # inspect_swe installs Claude Code as root under /var/tmp
                 root_as_user=agent == "claude_code",
+                # Claude Code keeps its conversation record in the home, and the agent
+                # its pip cache: a full 64 MiB in-memory home crashed session 2 of the
+                # P063 run (TUBAF job 16802, 2026-11-29), so the home is host scratch
+                writable_home=agent == "claude_code",
             ),
         )
     else:

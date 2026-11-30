@@ -66,15 +66,19 @@ proof, or a short status if you are sure you cannot make further progress.{objec
 
 # rush=true: the "Open-problem Rush" prompt.  Its text is the sample's input (task.RUSH_INSTRUCTIONS,
 # which replaces the default instructions and this module's FIRST), so the first message only adds
-# the objection channel and the files; every later session asks the agent to continue.
+# the objection channel and the files; every later session repeats the Rush paragraph and the
+# budget (task.RUSH_PARAGRAPH, task.RUSH_BUDGET, formatted in the sample's metadata) and asks the
+# agent to continue.
 FIRST_RUSH = """
 {objection}{files}"""
 
 LATER_RUSH = """
+{rush_paragraph}
 This is session {k}: the previous session ended ({ended}) without a complete proof.  The check
 reported:
 {errors}
 {files}
+{rush_budget}
 Continue the research from where you were; the attempt is not over.{objection_short}
 """
 
@@ -289,7 +293,8 @@ def claude_code_sessions(
                 errors = "\n".join(f"- {e}" for e in last.get("errors", [])) or "- the file is not a complete proof"
                 text = (LATER_RUSH if rush else LATER).format(
                     k=k, ended=last.get("ended_by", "?"), errors=errors, files="".join(blocks),
-                    which=which, objection_short="" if both else OBJECTION_SHORT)
+                    which=which, objection_short="" if both else OBJECTION_SHORT,
+                    rush_paragraph=md.get("rush_paragraph", ""), rush_budget=md.get("rush_budget", ""))
                 # `claude --resume` replays Claude Code's own record of the conversation; the
                 # agent only needs to see that an assistant turn came before the new message.
                 messages = messages + [ChatMessageUser(content=text)]

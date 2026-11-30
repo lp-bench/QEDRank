@@ -207,6 +207,10 @@ class ApptainerSandboxEnvironment(SandboxEnvironment):
             if target in cfg.seed:
                 await cls._seed(binary, cfg, target, host_dir, scratch)
             args += ["--bind", f"{host_dir}:{target}"]
+        if cfg.writable_home:
+            home_dir = scratch / "home"
+            home_dir.mkdir(mode=0o700)
+            args += ["--home", f"{home_dir}:{Path.home()}"]
         for bind in cfg.binds:
             args += ["--bind", bind]
         control = scratch / "control"

@@ -45,6 +45,13 @@ class ApptainerSandboxConfig(BaseModel, frozen=True):
     the way to make a populated directory of the read-only image writable
     without ``writable_tmpfs``, e.g. a Lean project's build directory."""
 
+    writable_home: bool = False
+    """Give the home directory a fresh, per-sample host scratch directory
+    (``--home``), discarded with the sample like the ``writable`` paths, instead
+    of the in-memory one ``--containall`` provides (64 MiB by default, set by the
+    site): for agents that keep their state or caches there, e.g. Claude Code's
+    conversation record and a ``pip`` cache.  The home keeps its path."""
+
     binds: list[str] = Field(default_factory=list)
     """Extra ``--bind`` specifications (``src:dst[:ro]``), e.g. read-only data."""
 
