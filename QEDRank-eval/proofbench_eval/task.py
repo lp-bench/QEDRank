@@ -28,8 +28,9 @@ Task parameters (pass with `-T name=value`):
   session_working_time   safety cap: working seconds per session (default 5400), checked after
               every turn (since v2; Inspect itself does not enforce it during a run)
   cores, memory_gb  what one attempt may use (the sandboxes of a run share the machine), stated
-              in the prompt; run.sh passes the job's cores and memory divided by the problems
-              run in parallel (default None: not stated)
+              in the prompt; the memory is also the sandbox's cap (its largest process is killed
+              above it, agent sandbox only); run.sh passes the job's cores and memory divided by
+              the problems run at the same time (default None: not stated, no cap)
   note_tokens  output tokens for writing a handoff note (default 32000)
   comparator  run Comparator as the second grading layer (default True)
   provider_retries  how often a session that ended in a provider error (rate limit, 5xx,
@@ -457,14 +458,17 @@ def proofbench(
                 writable_tmpfs=False,
                 workdir=project_dir,
                 # second, always-offline instance where the scorer grades (its home
-                # stays the small in-memory one)
-                services={"verifier": {"network": "none", "writable_home": False}},
+                # stays the small in-memory one, and grading has no memory cap)
+                services={"verifier": {"network": "none", "writable_home": False, "memory_limit_mb": None}},
                 # inspect_swe installs Claude Code as root under /var/tmp
                 root_as_user=agent == "claude_code",
                 # Claude Code keeps its conversation record in the home, and the agent
                 # its pip cache: a full 64 MiB in-memory home crashed session 2 of the
                 # P063 run (TUBAF job 16802, 2026-11-29), so the home is host scratch
                 writable_home=agent == "claude_code",
+                # the attempt's share of the job's memory, as the prompt states: above it the
+                # sandbox's largest process is killed (v2; inspect-apptainer memory_limit_mb)
+                memory_limit_mb=memory_gb * 1024 if memory_gb else None,
             ),
         )
     else:

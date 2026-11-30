@@ -38,11 +38,16 @@ MAX_RETRIES=${MAX_RETRIES:-8}             # retries of a failing request (waits 
 PROVIDER_RETRIES=${PROVIDER_RETRIES:-2}   # a session ended by a provider error is started again this often, uncounted
 PROVIDER_BACKOFF=${PROVIDER_BACKOFF:-30}  # seconds before such a retry, times the retry count
 MAX_SAMPLES=${MAX_SAMPLES:-4}             # problems in parallel (one model connection and one sandbox each)
-# What one attempt may use, stated in the prompt: the sandboxes share the job's (or machine's)
-# cores and memory; the memory comes from Slurm's --mem when given, else from the machine.
-CORES=${CORES:-$(( $(nproc) / MAX_SAMPLES > 0 ? $(nproc) / MAX_SAMPLES : 1 ))}
+# What one attempt may use: the sandboxes running at the same time (MAX_SAMPLES, or fewer
+# problems) share the job's (or machine's) cores and memory; the memory comes from Slurm's --mem
+# when given, else from the machine.  Stated in the prompt; the memory is also each sandbox's
+# cap (inspect-apptainer memory_limit_mb: its largest process is killed above it).
+# MEMORY_GB=0: no cap and no statement.
+N_IDS=$(echo "${IDS:-}" | tr ',' ' ' | wc -w)
+PARALLEL=$(( N_IDS > 0 && N_IDS < MAX_SAMPLES ? N_IDS : MAX_SAMPLES ))
+CORES=${CORES:-$(( $(nproc) / PARALLEL > 0 ? $(nproc) / PARALLEL : 1 ))}
 MEM_MB=${SLURM_MEM_PER_NODE:-$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)}
-MEMORY_GB=${MEMORY_GB:-$(( MEM_MB / 1024 / MAX_SAMPLES > 0 ? MEM_MB / 1024 / MAX_SAMPLES : 1 ))}
+MEMORY_GB=${MEMORY_GB:-$(( MEM_MB / 1024 / PARALLEL > 0 ? MEM_MB / 1024 / PARALLEL : 1 ))}
 TAGS=${TAGS:-proofbench}                  # Inspect log tags, e.g. TAGS=proofbench,pilot
 # on | off | force: archive the run on Zenodo when it ends (on: only if complete); off by default for
 # statements other than the LPBench ones, which may hold unpublished material

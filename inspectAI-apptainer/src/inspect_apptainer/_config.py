@@ -52,6 +52,14 @@ class ApptainerSandboxConfig(BaseModel, frozen=True):
     site): for agents that keep their state or caches there, e.g. Claude Code's
     conversation record and a ``pip`` cache.  The home keeps its path."""
 
+    memory_limit_mb: int | None = None
+    """Cap the sandbox's memory at this many MB: once a second the anonymous resident memory
+    of its processes (all in the instance's PID namespace) is added up, and when it passes the
+    cap the largest process is killed with SIGKILL (``_memory.py``).  For sandboxes that share
+    one batch job's memory, so that none can use up the others'; enforced in user space,
+    because rootless Apptainer can set a cgroup limit only where the cluster delegates
+    cgroups.  None: no cap."""
+
     binds: list[str] = Field(default_factory=list)
     """Extra ``--bind`` specifications (``src:dst[:ro]``), e.g. read-only data."""
 

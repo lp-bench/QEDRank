@@ -134,6 +134,34 @@ async def test_writable_home() -> None:
     assert not (env._scratch / "home").exists()
 
 
+async def test_memory_limit() -> None:
+    """With `memory_limit_mb`, a sandbox whose processes pass the cap loses its largest process
+    (SIGKILL, exit status 137), while a sandbox beside it within its cap is not touched."""
+    import asyncio
+    import os
+    import time
+    from pathlib import Path
+
+    IMAGE = os.environ.get("INSPECT_APPTAINER_TEST_IMAGE", str(Path(__file__).parent / "alpine.sif"))
+    config = ApptainerSandboxConfig(image=IMAGE, workdir="/tmp", memory_limit_mb=200)
+    # a shell variable of the given size: anonymous memory held for 6 s
+    hold = 'x=$(head -c {} /dev/zero | tr "\\0" a); sleep 6; echo held ${{#x}}'
+    big = await ApptainerSandboxEnvironment.sample_init("memory-big", config, {})
+    small = await ApptainerSandboxEnvironment.sample_init("memory-small", config, {})
+    try:
+        t0 = time.monotonic()
+        over, within = await asyncio.gather(
+            big["default"].exec(["sh", "-c", hold.format(400 * 2**20)], timeout=60),
+            small["default"].exec(["sh", "-c", hold.format(50 * 2**20)], timeout=60),
+        )
+        assert not over.success and over.returncode in (137, -9), over
+        assert within.success and "held 52428800" in within.stdout, within
+        assert time.monotonic() - t0 < 30
+    finally:
+        await ApptainerSandboxEnvironment.sample_cleanup("memory-big", config, big, False)
+        await ApptainerSandboxEnvironment.sample_cleanup("memory-small", config, small, False)
+
+
 async def test_scratch_discarded_between_samples(sandbox_env: SandboxEnvironment) -> None:
     result = await sandbox_env.exec(["sh", "-c", "ls -A /tmp /var/tmp | grep -v ':' | grep -v '^$' | wc -l"])
     assert result.stdout.strip() == "0", f"scratch not fresh: {result.stdout!r}"

@@ -98,6 +98,16 @@ One Apptainer instance per sample:
 - `write_file` and `read_file` go through `exec` (stdin and stdout); host-issued
   commands launch `/bin/sh` by absolute path with a pinned `PATH`.
 - `sample_cleanup` stops the instance and deletes the scratch directories.
+- `writable_home` gives the home directory a per-sample host scratch directory
+  (`--home`) instead of the 64 MiB in-memory one of `--containall`.
+- `memory_limit_mb` caps a sandbox's memory in user space: every instance has
+  its own PID namespace, which every `exec` joins, and a watchdog thread adds up
+  the anonymous resident memory of each sandbox's processes once a second and
+  kills the largest with SIGKILL when the sum passes the cap. Rootless Apptainer
+  can set a cgroup limit only where the cluster delegates cgroups to users, and
+  batch systems often do not (on TUBAF, Slurm's job cgroups belong to root).
+  A process that grows faster than the interval can still reach the job's own
+  limit, where the kernel acts as before.
 - Commands run as the invoking user. Apptainer has no user switching, so
   `exec(user=...)` for another user raises `SandboxUserUnsupportedError` and
   Inspect installs its sandbox tools in rootless mode.

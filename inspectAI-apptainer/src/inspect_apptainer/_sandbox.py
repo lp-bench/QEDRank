@@ -26,6 +26,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import errno
+import json
 import os
 import pwd
 import re
@@ -53,6 +54,7 @@ from inspect_ai.util import (
     subprocess,
 )
 
+from inspect_apptainer import _memory as memory
 from inspect_apptainer._config import ApptainerSandboxConfig, resolve_config
 
 INSTANCE_PREFIX = "inspect-"
@@ -224,7 +226,14 @@ class ApptainerSandboxEnvironment(SandboxEnvironment):
                 f"apptainer instance start failed (exit {result.returncode}):\n{result.stderr}"
             )
         cls._started.add(name)
-        return cls(binary, name, cfg, scratch)
+        env = cls(binary, name, cfg, scratch)
+        if cfg.memory_limit_mb:
+            try:
+                env._memory_ns = memory.register(await _instance_pid(binary, name), name, cfg.memory_limit_mb)
+            except BaseException:
+                await env._stop()
+                raise
+        return env
 
     @classmethod
     async def _seed(
@@ -287,11 +296,14 @@ class ApptainerSandboxEnvironment(SandboxEnvironment):
         self._cfg = cfg
         self._scratch = scratch
         self._stopped = False
+        self._memory_ns: str | None = None  # the PID namespace under the memory cap, if any
 
     async def _stop(self) -> None:
         if self._stopped:
             return
         self._stopped = True
+        if self._memory_ns is not None:
+            memory.unregister(self._memory_ns)
         await _instance_stop(self._binary, self._name)
         type(self)._started.discard(self._name)
         shutil.rmtree(self._scratch, ignore_errors=True)
@@ -539,6 +551,14 @@ async def _instance_stop(binary: str, name: str) -> None:
         await subprocess([binary, "instance", "stop", name], timeout=120)
     except TimeoutError:
         pass
+
+
+async def _instance_pid(binary: str, name: str) -> int:
+    """The host PID of a running instance (its PID namespace holds all its processes)."""
+    result = await subprocess([binary, "instance", "list", "--json", name], timeout=60)
+    if not result.success:
+        raise RuntimeError(f"apptainer instance list failed (exit {result.returncode}):\n{result.stderr}")
+    return int(json.loads(result.stdout)["instances"][0]["pid"])
 
 
 async def _list_instances(binary: str, prefix: str) -> list[str]:
