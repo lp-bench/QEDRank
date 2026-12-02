@@ -64,7 +64,7 @@ def mock(input, tools, tool_choice, config) -> ModelOutput:
     return ModelOutput.for_tool_call(model=M, tool_name="Bash", tool_arguments={
         "command": f"echo '{MARK}' >> /opt/proofbench/Submission/{pid}.lean && cd /opt/proofbench"
                    f" && lake build Submission.{pid} 2>&1 | tail -4 && ls Submission/{pid}/materials 2>/dev/null;"
-                   " (cd Submission && find . -type f | sed 's#^./#seeded:#');"
+                   " (cd Submission && find . -type f | sed 's#^./#seeded:#'); echo \"base-url:$ANTHROPIC_BASE_URL\";"
                    " dd if=/dev/zero of=$HOME/big bs=1M count=100 2>/dev/null && echo home-holds-100MB; rm -f $HOME/big"
                    "  # https://github.com/example/mock",
         "description": "mark the problem file"})
@@ -153,6 +153,11 @@ session = (sample.store or {}).get("claude_code_session") or {}
 check("Claude Code's record of the conversation is kept (for continuing the attempt)",
       bool(session.get("tar_gz_base64")) and any(f.endswith(".jsonl") for f in session.get("files", [])),
       str({k: v for k, v in session.items() if k != "tar_gz_base64"})[:400])
+import re  # noqa: E402
+
+ports = [int(m) for m in re.findall(r"base-url:http://localhost:(\d+)", "".join(seen["compile"]))]
+check("the model proxy got a random free port, not 3000 + session (runs sharing a node collided)",
+      bool(ports) and all(20000 <= p < 30000 for p in ports), str(ports) or "".join(seen["compile"])[-300:])
 check("task metadata names the agent", log.eval.task_args.get("agent") == "claude_code" or
       (log.eval.metadata or {}).get("agent") == "claude_code")
 print(f"side calls answered: {len(seen['side_calls'])}")

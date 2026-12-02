@@ -20,7 +20,9 @@ in the store and the snapshot of an unsolved attempt are those of `handoff_sessi
 import asyncio
 import base64
 import io
+import random
 import re
+import socket
 import tarfile
 import uuid
 from pathlib import Path
@@ -192,6 +194,19 @@ async def _restore(prev: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
+def _free_port(low: int = 20000, high: int = 30000) -> int:
+    """A port of 127.0.0.1 that is free now, drawn at random from [low, high)."""
+    for _ in range(500):
+        port = random.randrange(low, high)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
+    raise RuntimeError(f"no free port in [{low}, {high})")
+
+
 async def _seed(folder: str, project_dir: str) -> dict[str, Any]:
     """Copy the files of a host folder into the sandbox's `Submission/` (touched, so that the
     attempt's snapshot keeps them)."""
@@ -335,6 +350,11 @@ def claude_code_sessions(
             all_limit = token_limit(total_tokens)
             work_limit = working_limit(working_seconds)
             current["work"] = work_limit
+            # inspect_swe gives each session's model proxy the port after the stored one (3001, 3002,
+            # ...), bound in the host's network namespace (apptainer network "host"), so runs on the
+            # same node collided (TUBAF 2026-12-02: Errno 98, every failed start cost a session); a
+            # free port drawn at random instead
+            state.store.set("claude_code_model_port", await asyncio.to_thread(_free_port) - 1)
             kind, submitted, ended_by = None, None, "finished"
             try:
                 agent_state, exceeded = await run(
