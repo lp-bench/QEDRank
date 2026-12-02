@@ -19,7 +19,9 @@ in the store and the snapshot of an unsolved attempt are those of `handoff_sessi
 
 import asyncio
 import base64
+import io
 import re
+import tarfile
 import uuid
 from pathlib import Path
 from typing import Any
@@ -78,7 +80,7 @@ This is session {k}: the previous session ended ({ended}) without a complete pro
 reported:
 {errors}
 {files}
-{rush_budget}
+{rush_budget}{rush_direction}
 Continue the research from where you were; the attempt is not over.{objection_short}
 """
 
@@ -190,6 +192,18 @@ async def _restore(prev: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
+async def _seed(folder: str, project_dir: str) -> dict[str, Any]:
+    """Copy the files of a host folder into the sandbox's `Submission/` (touched, so that the
+    attempt's snapshot keeps them)."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        tar.add(folder, arcname=".")
+    await sandbox().write_file("/tmp/.seed.tar.gz", buf.getvalue())
+    r = await sandbox().exec(["bash", "-c", f"tar -xzmf /tmp/.seed.tar.gz -C {project_dir}/Submission 2>&1 | tail -3;"
+                                            " tar -tzf /tmp/.seed.tar.gz | grep -vc '/$'; rm -f /tmp/.seed.tar.gz"])
+    return {"folder": folder, "files": r.stdout.strip()[-300:]}
+
+
 def _final_text(agent_state: AgentState) -> str:
     """The text of the agent's final message."""
     text = agent_state.output.completion if agent_state.output else ""
@@ -214,6 +228,7 @@ def claude_code_sessions(
     version: str = "stable",
     rush: bool = False,
     continue_from: str | None = None,
+    seed: str | None = None,
     provider_retries: int = 2,
     provider_backoff: float = 30.0,
 ) -> Solver:
@@ -259,6 +274,10 @@ def claude_code_sessions(
                         ChatMessageAssistant(content="(session ended)")]
             if version == "stable" and prev.get("claude_code_version"):
                 cc_version = prev["claude_code_version"]  # the release that wrote the record
+        # seed: a fresh attempt starts from the files of a host folder, copied into Submission/
+        # after `since`, so that the attempt's snapshot keeps them
+        if seed and not prev:
+            state.store.set("seeded", await _seed(seed, md["project_dir"]))
         first_k = k
         # The session's working-time cap (v2): Inspect checks a scoped working_limit only when a
         # sample is restored, so it is checked before every model call Claude Code makes through
@@ -307,7 +326,8 @@ def claude_code_sessions(
                 text = (LATER_RUSH if rush else LATER).format(
                     k=k, ended=last.get("ended_by", "?"), errors=errors, files="".join(blocks),
                     which=which, objection_short="" if both else OBJECTION_SHORT,
-                    rush_paragraph=md.get("rush_paragraph", ""), rush_budget=md.get("rush_budget", ""))
+                    rush_paragraph=md.get("rush_paragraph", ""), rush_budget=md.get("rush_budget", ""),
+                    rush_direction=md.get("rush_direction", ""))
                 # `claude --resume` replays Claude Code's own record of the conversation; the
                 # agent only needs to see that an assistant turn came before the new message.
                 messages = messages + [ChatMessageUser(content=text)]

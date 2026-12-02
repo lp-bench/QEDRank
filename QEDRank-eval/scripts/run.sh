@@ -20,6 +20,9 @@ AGENT=${AGENT:-inspect}            # inspect: Inspect's agent loop with handoff 
 CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION:-stable}  # agent=claude_code only: stable | latest | a version such as 2.1.3
 RUSH=${RUSH:-off}                  # on: the "Open-problem Rush" prompt (agent=claude_code only; proofbench_eval/claude_code.py)
 CONTINUE_FROM=${CONTINUE_FROM:-}   # agent=claude_code: run folder of an earlier run; its unsolved attempts get SESSIONS more sessions
+SEED=${SEED:-}                     # agent=claude_code, fresh attempt: folder whose files are copied into Submission/ before session 1
+DIRECTION=${DIRECTION:-}           # RUSH=on: text file, the line of attack of this attempt, added to the Rush prompt of every session
+RUN_TAG=${RUN_TAG:-}               # appended to the run id, e.g. to tell apart runs started side by side
 SIF=${SIF:-proofbench-sandbox.sif} # image for the apptainer sandbox
 STATEMENTS=${STATEMENTS:-proofbench}  # clone of the statements repository (another one, e.g. Open-Bench, needs its own image: build_image.sh ... PATH)
 COMPARATOR=${COMPARATOR:-on}       # on | off: Comparator as the second grading layer
@@ -58,7 +61,7 @@ export INSPECT_DISPLAY=${INSPECT_DISPLAY:-plain}
 if [ "$SANDBOX" = apptainer ]; then IMAGE=$(sha256sum "$SIF" | cut -c1-16); else IMAGE=; fi
 TIME_LIMIT=${TIME_LIMIT:-$((SESSIONS * SESSION_WORKING_TIME * 3))}  # wall clock per problem, all sessions
 IDS=${IDS:?problems to run, e.g. IDS="P083 P088 P090"}
-RUN_ID=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$(echo "$MODEL" | tr '/:' '__')_search-${SEARCH}$([ "$AGENT" = inspect ] || echo "_$AGENT")${CONTINUE_FROM:+_continued}}
+RUN_ID=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$(echo "$MODEL" | tr '/:' '__')_search-${SEARCH}$([ "$AGENT" = inspect ] || echo "_$AGENT")${CONTINUE_FROM:+_continued}${RUN_TAG:+_$RUN_TAG}}
 LOG_DIR=logs/$RUN_ID
 # One folder per run.
 if [ -e "$LOG_DIR" ]; then echo "error: $LOG_DIR already exists; choose another RUN_ID" >&2; exit 1; fi
@@ -119,7 +122,8 @@ python3 scripts/manifest.py "$LOG_DIR" model="$MODEL" effort="$EFFORT" search="$
   cores="$CORES" memory_gb="$MEMORY_GB" \
   max_retries="$MAX_RETRIES" provider_retries="$PROVIDER_RETRIES" provider_backoff="$PROVIDER_BACKOFF" ${IMAGE:+image="$IMAGE"} \
   agent="$AGENT" $([ "$AGENT" = claude_code ] && echo "claude_code_version=$CLAUDE_CODE_VERSION rush=$RUSH") \
-  statements="$STATEMENTS" ${CONTINUE_FROM:+continue_from="$CONTINUE_FROM"}
+  statements="$STATEMENTS" ${CONTINUE_FROM:+continue_from="$CONTINUE_FROM"} \
+  ${SEED:+seed="$(realpath "$SEED")"} ${DIRECTION:+direction="$(realpath "$DIRECTION")"}
 
 inspect eval proofbench_eval/task.py@proofbench \
   --model "$MODEL" ${EFFORT:+--reasoning-effort "$EFFORT"} \
@@ -132,6 +136,7 @@ inspect eval proofbench_eval/task.py@proofbench \
   -T cores="$CORES" -T memory_gb="$MEMORY_GB" \
   -T agent="$AGENT" -T claude_code_version="$CLAUDE_CODE_VERSION" -T statements="$STATEMENTS" \
   -T rush=$([ "$RUSH" = on ] && echo true || echo false) ${CONTINUE_FROM:+-T continue_from="$(realpath "$CONTINUE_FROM")"} \
+  ${SEED:+-T seed="$(realpath "$SEED")"} ${DIRECTION:+-T direction="$(realpath "$DIRECTION")"} \
   --epochs "$EPOCHS" --max-tokens "$MAX_TOKENS" --timeout "$REQUEST_TIMEOUT" --attempt-timeout "$ATTEMPT_TIMEOUT" --time-limit "$TIME_LIMIT" \
   --max-retries "$MAX_RETRIES" \
   --max-samples "$MAX_SAMPLES" --max-connections "$MAX_SAMPLES" --max-sandboxes "$MAX_SAMPLES" \

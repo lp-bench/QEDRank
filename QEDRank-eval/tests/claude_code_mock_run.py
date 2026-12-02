@@ -11,9 +11,12 @@ of the changed file, and the verdict (unsolved).  A few minutes the first time (
 downloaded on the host and cached); no Zenodo archive (run.sh is not used).
 
 With RUSH=1 the run uses the "Open-problem Rush" prompt, and the checks include its texts; a
-problem with a `materials/` folder must find it in the sandbox and in the prompt.
+problem with a `materials/` folder must find it in the sandbox and in the prompt.  With SEED=FOLDER
+the attempt starts from that folder's files (task option seed: they must be in the sandbox's
+Submission/ and in the snapshot); with DIRECTION=FILE (and RUSH=1) its text must be in the first
+and the later prompt.
 
-usage: [STATEMENTS=DIR] [RUSH=1] .venv/bin/python tests/claude_code_mock_run.py [SIF] [PID]
+usage: [STATEMENTS=DIR] [RUSH=1] [SEED=FOLDER] [DIRECTION=FILE] .venv/bin/python tests/claude_code_mock_run.py [SIF] [PID]
        (default proofbench-sandbox.sif P005; e.g. STATEMENTS=../../2_lean-benchmarks/open-bench
        with openbench-P063-sandbox.sif P063)"""
 import os
@@ -34,6 +37,9 @@ M = "mockllm/model"
 MARK = "-- claude code was here"
 STATEMENTS = os.environ.get("STATEMENTS", "proofbench")
 RUSH = bool(os.environ.get("RUSH"))
+SEED = os.environ.get("SEED") or None
+DIRECTION = os.environ.get("DIRECTION") or None
+SEEDED = sorted(str(f.relative_to(SEED)) for f in Path(SEED).rglob("*") if f.is_file()) if SEED else []
 MATERIALS = sorted(f.name for f in (Path(STATEMENTS) if Path(STATEMENTS).is_absolute() else ROOT / STATEMENTS)
                    .joinpath("ProofBench/PROBLEMS", pid, "materials").glob("*") if f.is_file())
 seen: dict[str, list] = {"session2_input": [], "side_calls": [], "tools": [], "compile": [], "first_prompt": []}
@@ -58,6 +64,7 @@ def mock(input, tools, tool_choice, config) -> ModelOutput:
     return ModelOutput.for_tool_call(model=M, tool_name="Bash", tool_arguments={
         "command": f"echo '{MARK}' >> /opt/proofbench/Submission/{pid}.lean && cd /opt/proofbench"
                    f" && lake build Submission.{pid} 2>&1 | tail -4 && ls Submission/{pid}/materials 2>/dev/null;"
+                   " (cd Submission && find . -type f | sed 's#^./#seeded:#');"
                    " dd if=/dev/zero of=$HOME/big bs=1M count=100 2>/dev/null && echo home-holds-100MB; rm -f $HOME/big"
                    "  # https://github.com/example/mock",
         "description": "mark the problem file"})
@@ -65,7 +72,8 @@ def mock(input, tools, tool_choice, config) -> ModelOutput:
 
 with tempfile.TemporaryDirectory() as logdir:
     task = proofbench(ids=pid, sandbox="apptainer", sif=sif, network=False, sessions=2,
-                      session_working_time=900, agent="claude_code", statements=STATEMENTS, rush=RUSH)
+                      session_working_time=900, agent="claude_code", statements=STATEMENTS, rush=RUSH,
+                      seed=SEED, direction=DIRECTION)
     log = inspect_eval(task, model=get_model(M, custom_outputs=mock), log_dir=logdir, display="none")[0]
     log = read_eval_log(log.location)  # the samples, read before the folder is removed
 
@@ -111,6 +119,19 @@ if MATERIALS:
     check("the materials are named in the prompt and are in the sandbox",
           all(f"`{m}`" in first for m in MATERIALS) and all(m in "".join(seen["compile"]) for m in MATERIALS),
           f"{MATERIALS}; {str(seen['compile'])[:300]}")
+if SEED:
+    compiled = "".join(seen["compile"])
+    check("the seed's files are in the sandbox's Submission/", all(f"seeded:{f}" in compiled for f in SEEDED),
+          f"{SEEDED}; {compiled[-500:]}")
+    kept = [p for p, _ in snapshot.get("files", [])]
+    check("the snapshot keeps the seed's files", all(any(p.endswith("Submission/" + f) for p in kept) for f in SEEDED),
+          str(kept)[:400])
+    check("the seeding is recorded", bool((sample.store or {}).get("seeded")), str((sample.store or {}).get("seeded")))
+if DIRECTION:
+    text = Path(DIRECTION).read_text().strip()
+    check("the direction is in the first and the later prompt", text in first and text in later,
+          first[-600:] + " || " + later[-600:])
+    check("the direction is recorded", sample.metadata.get("rush_direction", "").strip() == text)
 tools = seen["tools"]
 check("the home holds more than the 64 MiB in-memory home of --containall",
       any("home-holds-100MB" in c for c in seen["compile"]), str(seen["compile"])[-300:])

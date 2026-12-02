@@ -55,6 +55,12 @@ Task parameters (pass with `-T name=value`):
               problem continues its unsolved attempt there for `sessions` more sessions: the
               files and Claude Code's conversation are restored, and the session numbering
               goes on (claude_code.previous_attempt)
+  seed        agent=claude_code only, not with continue_from: a folder on the host whose files are
+              copied into the sandbox's `Submission/` before the first session (for example the
+              Lean files of an earlier attempt), so that a fresh attempt starts from them
+  direction   rush=true only: a text file on the host whose text is added to the Rush prompt after
+              the budget paragraph and repeated in every later session (claude_code.LATER_RUSH):
+              the line of attack of this attempt, when several run side by side
 A problem folder with a `materials/` folder (committed files) gets it copied into the sandbox
 at `Submission/Pxxx/materials/` and named in the prompt (MATERIALS); it is never graded.
 """
@@ -160,7 +166,7 @@ You are proving a theorem in Lean 4 with Mathlib.
 The file `{submission}` states the theorem `{theorem}` with its proof
 replaced by `sorry`.  Replace every `sorry` in it with a complete proof.
 {open_problem}
-""" + RUSH_BUDGET + """
+""" + RUSH_BUDGET + """{direction}
 Work incrementally and keep the files compiling: state helper lemmas with `sorry` first, check
 that the main theorem compiles from them, then replace the `sorry`s one at a time, compiling
 after each change.  Only the final files must be free of `sorry`.
@@ -265,7 +271,7 @@ def load_samples(
     statements: str, ids: str | list[str], project_dir: str, comparator: bool = True,
     tool_timeout: int = 1800, search: bool = False, network: bool = False, agent: str = "inspect",
     rush: bool = False, sessions: int = 4, session_output_tokens: int = 120_000,
-    cores: int | None = None, memory_gb: int | None = None,
+    cores: int | None = None, memory_gb: int | None = None, direction: str = "",
 ) -> list[Sample]:
     root = Path(statements)
     if not root.is_absolute():  # Inspect runs tasks from the task file's directory
@@ -342,6 +348,7 @@ def load_samples(
                     theorem=theorem,
                     project_dir=project_dir,
                     open_problem=open_problem,
+                    direction=direction,
                     materials=materials,
                     axioms=axiom_list(axioms),
                     tool_limit=duration(tool_timeout),
@@ -357,6 +364,7 @@ def load_samples(
                     "rush_paragraph": RUSH_PARAGRAPH.format(name=entry.get("name") or pid) if rush else "",
                     "rush_budget": RUSH_BUDGET.format(sessions=sessions, budget=session_output_tokens, pid=pid)
                     if rush else "",
+                    "rush_direction": direction,
                     "name": entry.get("name", ""),
                     "difficulty": entry.get("difficulty", ""),
                     "theorem": theorem,
@@ -401,6 +409,8 @@ def proofbench(
     claude_code_version: str = "stable",
     rush: bool = False,
     continue_from: str | None = None,
+    seed: str | None = None,
+    direction: str | None = None,
 ) -> Task:
     if agent not in ("inspect", "claude_code"):
         raise ValueError(f"unknown agent {agent!r}; use inspect or claude_code")
@@ -412,6 +422,19 @@ def proofbench(
         continue_from = str(Path(continue_from).resolve())  # Inspect runs tasks from the task file's directory
         if not Path(continue_from).exists():
             raise ValueError(f"continue_from: {continue_from} does not exist")
+    if seed:
+        if agent != "claude_code" or continue_from:
+            raise ValueError("seed starts a fresh attempt of agent=claude_code (not with continue_from)")
+        seed = str(Path(seed).resolve())
+        if not Path(seed).is_dir():
+            raise ValueError(f"seed: {seed} is not a folder")
+    direction_text = ""
+    if direction:
+        if not rush:
+            raise ValueError("direction is a paragraph of the Rush prompt (rush=true)")
+        direction = str(Path(direction).resolve())
+        # one paragraph block between the budget paragraph and "Work incrementally"
+        direction_text = "\n" + Path(direction).read_text(encoding="utf-8").strip() + "\n"
     # The Lean server gets only this environment (nothing is inherited from the image), so it
     # needs the image's PATH and ELAN_HOME to find lake.
     lean_env = {"LEAN_PROJECT_PATH": project_dir, "PATH": IMAGE_PATH, "ELAN_HOME": "/opt/elan",
@@ -489,6 +512,7 @@ def proofbench(
             version=claude_code_version,
             rush=rush,
             continue_from=continue_from,
+            seed=seed,
             provider_retries=provider_retries,
             provider_backoff=provider_backoff,
         )
@@ -506,7 +530,7 @@ def proofbench(
 
     return Task(
         dataset=load_samples(statements, ids, project_dir, comparator, tool_timeout, search, network, agent,
-                             rush, sessions, session_output_tokens, cores, memory_gb),
+                             rush, sessions, session_output_tokens, cores, memory_gb, direction_text),
         solver=solver,
         scorer=lean_check(),
         sandbox=sandbox_spec,
@@ -530,5 +554,7 @@ def proofbench(
             "claude_code_version": claude_code_version if agent == "claude_code" else None,
             "rush": rush,
             "continue_from": continue_from,
+            "seed": seed,
+            "direction": direction,
         },
     )
