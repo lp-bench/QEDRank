@@ -194,6 +194,40 @@ async def _restore(prev: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
+# Claude Code gets each session's message as ONE command-line argument (inspect_swe: `claude ... --
+# <prompt>`), and Linux allows at most 128 KiB per argument: with a 65 KB P063.lean (mostly multi-byte
+# symbols) the message no longer fit and four sessions of TUBAF job 20334 ended at once with
+# OSError(7, 'Argument list too long') (2026-12-03).  A long file is therefore shown by its start and
+# end only (the agent reads it on disk); the Lean output is already shortened (sessions._lean_output).
+FILE_SHOWN_BYTES = 36_000
+
+
+def _shown(text: str, path: str, limit: int = FILE_SHOWN_BYTES) -> str:
+    """`text`, or its first and last lines when it is longer than `limit` bytes (UTF-8)."""
+    if len(text.encode()) <= limit:
+        return text
+    lines = text.splitlines()
+    head: list[str] = []
+    tail: list[str] = []
+    used = 0
+    for line in lines:  # about half the budget for the start
+        b = len(line.encode()) + 1
+        if used + b > limit // 2:
+            break
+        head.append(line)
+        used += b
+    for line in reversed(lines[len(head):]):  # the rest for the end
+        b = len(line.encode()) + 1
+        if used + b > limit:
+            break
+        tail.append(line)
+        used += b
+    tail.reverse()
+    skipped = len(lines) - len(head) - len(tail)
+    return "\n".join(head + [f"... ({skipped} lines not shown: the file has {len(lines)} lines, too long for"
+                              f" this message; read the whole file at {path}) ..."] + tail)
+
+
 def _free_port(low: int = 20000, high: int = 30000) -> int:
     """A port of 127.0.0.1 that is free now, drawn at random from [low, high)."""
     for _ in range(500):
@@ -325,7 +359,7 @@ def claude_code_sessions(
                 files = await collect_submission(sandbox(), t)
                 blocks.append(FILE.format(
                     submission=t["submission"],
-                    file=files.get(t["submission"], "(file missing)"),
+                    file=_shown(files.get(t["submission"], "(file missing)"), t["submission"]),
                     others="",
                     lean=await _lean_output(t, files),
                 ))
