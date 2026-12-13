@@ -58,6 +58,31 @@ ZENODO=${ZENODO:-$([ "$STATEMENTS" = proofbench ] && echo on || echo off)}
 # INSPECT_DISPLAY=conversation makes Inspect run one sample at a time; use `inspect view` to follow runs.
 export INSPECT_DISPLAY=${INSPECT_DISPLAY:-plain}
 [ "$INSPECT_DISPLAY" = conversation ] && echo "note: conversation display runs one sample at a time" >&2
+# Lake's artifact cache for the Comparator (notes/grading_environment_2026-11-02.md), mounted
+# read-only at $HOME/.cache/lake in every Apptainer sandbox.  Without it the Comparator rejects
+# every proof that imports a package enabling the cache (Matroid: P002, P015) as "build failed",
+# so the run refuses to start when the cache is missing.  LAKECACHE=<dir> names another cache;
+# LAKECACHE=none runs without one (only for an image whose packages do not enable the artifact
+# cache).  The manifest records the cache's checksum (scripts/manifest.py).  The Docker sandbox
+# mounts no cache (LAKECACHE=none in its manifest): where the kernel enforces Landlock in the
+# container, a proof importing Matroid then ends as N, "Comparator could not run" (scorer.py).
+if [ "$SANDBOX" = apptainer ]; then
+  LAKECACHE=${LAKECACHE:-$PWD/lakecache/lake}
+  if [ "$LAKECACHE" != none ]; then
+    [ -d "$LAKECACHE/outputs" ] || { echo "error: lake cache $LAKECACHE missing; build it with scripts/make_lakecache.sh $SIF lakecache, or set LAKECACHE=none" >&2; exit 1; }
+    case ",${APPTAINER_BIND:-}," in
+      *":$HOME/.cache/lake,"*|*":$HOME/.cache/lake:"*)
+        echo "error: APPTAINER_BIND already mounts $HOME/.cache/lake; name the cache with LAKECACHE=<dir> instead" >&2; exit 1 ;;
+    esac
+    LAKECACHE=$(realpath "$LAKECACHE")
+    export APPTAINER_BIND="${APPTAINER_BIND:+$APPTAINER_BIND,}$LAKECACHE:$HOME/.cache/lake:ro"
+    export SINGULARITY_BIND="$APPTAINER_BIND"
+  fi
+else
+  [ "${LAKECACHE:-none}" = none ] || echo "note: LAKECACHE is ignored with SANDBOX=$SANDBOX (no cache mount)" >&2
+  LAKECACHE=none
+fi
+export LAKECACHE
 if [ "$SANDBOX" = apptainer ]; then IMAGE=$(sha256sum "$SIF" | cut -c1-16); else IMAGE=; fi
 TIME_LIMIT=${TIME_LIMIT:-$((SESSIONS * SESSION_WORKING_TIME * 3))}  # wall clock per problem, all sessions
 IDS=${IDS:?problems to run, e.g. IDS="P083 P088 P090"}

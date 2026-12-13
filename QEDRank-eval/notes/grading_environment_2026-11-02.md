@@ -84,6 +84,9 @@ job line (part 3 of the same configuration), and every attempt of parts 1 and 2 
 Comparator is re-graded offline, so that all reported verdicts come from the same grading
 environment.
 
+Since 2026-12-13 (harness v2) `scripts/run.sh` mounts the cache itself, so a run started
+without the Slurm wrapper gets it too; `scripts/slurm_eval.sbatch` relies on it.
+
 Later (changes the evaluation-code hash, so after the campaign): the scorer should classify a
 Comparator failure caused by its own setup ("failed to cache artifact", read-only file system)
 as "could not run" (status N) instead of a rejection.

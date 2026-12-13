@@ -57,7 +57,7 @@ def _evaluation_code_hash(apptainer_src: str) -> str:
 
 
 def _lake_cache() -> dict:
-    """The lake artifact cache mounted into the sandboxes (scripts/slurm_eval.sbatch, LAKECACHE):
+    """The lake artifact cache mounted into the sandboxes (scripts/run.sh, LAKECACHE):
     its path and a hash of its contents, so that the grading environment is on record
     (notes/grading_environment_2026-11-02.md).  Empty when the launcher did not set LAKECACHE."""
     path = os.environ.get("LAKECACHE", "")

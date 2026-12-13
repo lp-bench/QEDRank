@@ -149,13 +149,15 @@ A pre-filled cache is mounted read-only into every sandbox:
 ```bash
 scripts/make_lakecache.sh proofbench-sandbox.sif lakecache   # once per image, about a minute
 scripts/hpc_preflight.sh proofbench-sandbox.sif lakecache/lake   # checks the cache with the real Comparator
-IDS="..." MODEL=... sbatch scripts/slurm_eval.sbatch   # mounts lakecache/lake itself (LAKECACHE=<dir> for another)
+IDS="..." MODEL=... scripts/run.sh   # mounts lakecache/lake itself (LAKECACHE=<dir> for another), also under sbatch
 ```
 
-With the artifacts present Lake writes nothing. The Slurm wrapper refuses to
-start a run without the cache (`LAKECACHE=none` overrides, for an image whose
-packages do not enable the cache), and the run's manifest records the cache's
-checksum (`lake_cache_sha256`). An attempt graded without the mount can be
+With the artifacts present Lake writes nothing. `scripts/run.sh` (and so the
+Slurm wrapper, which calls it) refuses to start an Apptainer run without the
+cache (`LAKECACHE=none` overrides, for an image whose packages do not enable the
+cache), and the run's manifest records the cache's checksum (`lake_cache_sha256`).
+The Docker sandbox mounts no cache: where the kernel enforces Landlock inside the
+container, a proof importing Matroid then ends as N ("Comparator could not run"). An attempt graded without the mount can be
 re-graded with `scripts/comparator_offline.py RUN_DIR Pxxx`, which re-runs the
 same Comparator on the archived files; the paper scripts pick the record up
 (see `notes/grading_environment_2026-11-02.md`).
@@ -204,6 +206,7 @@ scripts/setup.sh python && . .venv/Scripts/activate   # Windows keeps the enviro
 | `RUSH`                  | `off`         | `on`: the "Open-problem Rush" prompt for a long research run (Claude Code only) |
 | `CONTINUE_FROM`         | empty         | run folder of an earlier run: its unsolved attempts get `SESSIONS` more sessions (Claude Code only) |
 | `COMPARATOR`            | `on`          | second grading layer                            |
+| `LAKECACHE`             | `lakecache/lake` | Lake's artifact cache for the Comparator (Apptainer); `none` = no mount |
 | `SESSIONS`              | `4`           | sessions per problem                            |
 | `SESSION_OUTPUT_TOKENS` | `120000`      | output-token budget per session                 |
 | `MAX_TOKENS`            | `64000`       | output-token cap per model reply                |
@@ -290,6 +293,7 @@ tests/claude_code_mock_run.py the same with AGENT=claude_code: the real CLI driv
 tests/claude_code_limit_run.py AGENT=claude_code: a session ended by its token budget, and the next one resumes (1 min)
 tests/claude_code_continue_run.py CONTINUE_FROM: a second run continues the attempt of a first, files and conversation (2 min)
 tests/comparator_smoke.py    grading on a new image without a reference solution: a synthetic challenge through Comparator (1 min)
+tests/lakecache_launch.sh    run.sh (also under sbatch) mounts Lake's cache for the Comparator, or refuses to start (no API, 20 s)
 tests/provider_errors_run.py the same with a rate limit and a used-up daily limit: NOANSWER, not INCORRECT
 tests/zenodo_publish_guard.py the uploader with concurrent runs: another run's draft is waited for, a lock serializes uploads (fake API, seconds)
 tests/objection_run.py       a mock agent replies without a tool call (budget nudge), then submits FALSE:
